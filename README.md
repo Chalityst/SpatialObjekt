@@ -9,6 +9,11 @@ is made for is the iPhone XS Max.
    - a textured mesh (`.glb`), cut into pieces that fit Studio's limit of 20,000 triangles each
    - a blockout (`.rbxmx`) with a plain Roblox part for every flat surface
 
+![The app's screens](docs/screens.jpg)
+
+_Drawn in the simulator with sample data. It has no camera, so a plain background stands in for the
+camera picture._
+
 ## Install the app
 
 You need a Mac with Xcode 16 or later. Intel machines stop at macOS 26 and Xcode 26, which is fine.
