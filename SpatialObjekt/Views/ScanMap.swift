@@ -1,96 +1,32 @@
+import os
+import SceneKit
 import SwiftUI
-import simd
 
-/// A small 3D view of the scan: tracked points like stars, with the photos hanging among them.
-/// It looks down from above and behind the phone, turned so that the way the phone faces is up.
-struct ScanMap: View {
+/// A small live 3D view of the scan: tracked points like stars, with the photos floating among them.
+/// It follows the phone from above and behind, turned so that the way the phone faces is up.
+struct ScanMap: UIViewRepresentable {
     var points: [MapPoint]
     var photos: [MapPhoto]
     var pose: simd_float4x4
 
-    var body: some View {
-        Canvas { context, size in
-            let viewer = Viewer(pose: pose, size: size)
-            let bounds = CGRect(origin: .zero, size: size).insetBy(dx: -20, dy: -20)
+    func makeCoordinator() -> ScanMapScene { ScanMapScene() }
 
-            for (index, point) in points.enumerated() {
-                guard let seen = viewer.project(point.position), bounds.contains(seen.spot) else { continue }
-                // Uneven sizes keep the points from looking like a grid.
-                let radius = min(2.2, seen.scale * (0.018 + 0.006 * CGFloat(index % 4)))
-                context.fill(
-                    Path(ellipseIn: CGRect(
-                        x: seen.spot.x - radius, y: seen.spot.y - radius,
-                        width: radius * 2, height: radius * 2)),
-                    with: .color(Color(
-                        red: Double(point.color.x), green: Double(point.color.y), blue: Double(point.color.z))))
-            }
-
-            let visible = photos.compactMap { photo -> (photo: MapPhoto, spot: CGPoint, scale: CGFloat)? in
-                guard let seen = viewer.project(photo.pose.position), bounds.contains(seen.spot) else { return nil }
-                return (photo, seen.spot, seen.scale)
-            }
-            // Far ones first, so that nearer photos cover them.
-            for item in visible.sorted(by: { $0.scale < $1.scale }) {
-                let height = min(34, max(9, item.scale * 0.42))
-                let frame = CGRect(x: -height * 0.375, y: -height / 2, width: height * 0.75, height: height)
-                var turned = context
-                turned.translateBy(x: item.spot.x, y: item.spot.y)
-                turned.rotate(by: .radians(viewer.turn(of: item.photo.pose)))
-                turned.draw(Image(uiImage: item.photo.preview), in: frame)
-                turned.stroke(Path(frame), with: .color(.white), lineWidth: 0.8)
-            }
-
-            if let phone = viewer.project(pose.position) {
-                let ball = CGRect(x: phone.spot.x - 7, y: phone.spot.y - 7, width: 14, height: 14)
-                context.fill(Path(ellipseIn: ball), with: .radialGradient(
-                    Gradient(colors: [.white, Color(white: 0.72)]),
-                    center: CGPoint(x: ball.midX - 2, y: ball.midY - 3), startRadius: 1, endRadius: 10))
-            }
-        }
-        .accessibilityHidden(true)
+    func makeUIView(context: Context) -> SCNView {
+        let view = SCNView()
+        view.scene = context.coordinator.scene
+        view.pointOfView = context.coordinator.camera
+        view.delegate = context.coordinator
+        view.backgroundColor = .clear
+        view.antialiasingMode = .multisampling2X
+        view.preferredFramesPerSecond = 30
+        view.rendersContinuously = true
+        view.isUserInteractionEnabled = false
+        view.isAccessibilityElement = false
+        return view
     }
 
-    /// The pretend camera that the map is seen through.
-    struct Viewer {
-        private static let distance: Float = 3.2
-        private static let tilt: Float = 62 * .pi / 180
-
-        private let eye: SIMD3<Float>
-        private let right: SIMD3<Float>
-        private let up: SIMD3<Float>
-        private let ahead: SIMD3<Float>
-        private let heading: (right: SIMD3<Float>, forward: SIMD3<Float>)
-        private let size: CGSize
-
-        init(pose: simd_float4x4, size: CGSize) {
-            heading = ScanMap.axes(of: pose)
-            right = heading.right
-            ahead = heading.forward * cos(Self.tilt) - SIMD3(0, 1, 0) * sin(Self.tilt)
-            up = simd_cross(right, ahead)
-            eye = pose.position - ahead * Self.distance
-            self.size = size
-        }
-
-        /// Where a point lands in the map, and how many screen points one metre covers there.
-        func project(_ point: SIMD3<Float>) -> (spot: CGPoint, scale: CGFloat)? {
-            let offset = point - eye
-            let depth = simd_dot(offset, ahead)
-            guard depth > 0.5 else { return nil }
-            let scale = size.height * 0.95 / CGFloat(depth)
-            return (
-                CGPoint(
-                    x: size.width / 2 + CGFloat(simd_dot(offset, right)) * scale,
-                    y: size.height / 2 - CGFloat(simd_dot(offset, up)) * scale),
-                scale
-            )
-        }
-
-        /// Clockwise turn, in radians, from the way the phone faces now to the way a photo faced.
-        func turn(of photo: simd_float4x4) -> Double {
-            let other = ScanMap.axes(of: photo).forward
-            return atan2(
-                Double(simd_dot(other, heading.right)), Double(simd_dot(other, heading.forward)))
-        }
+    func updateUIView(_ view: SCNView, context: Context) {
+        context.coordinator.update(points: points, photos: photos, pose: pose)
     }
 
     /// Level directions to the camera's right and ahead of it.
@@ -102,5 +38,134 @@ struct ScanMap: View {
         guard simd_length(ahead) > 0.001 else { return ([1, 0, 0], [0, 0, -1]) }
         ahead = simd_normalize(ahead)
         return (simd_cross(ahead, [0, 1, 0]), ahead)
+    }
+}
+
+final class ScanMapScene: NSObject, SCNSceneRendererDelegate {
+    private static let viewDistance: Float = 3.4
+    private static let viewTilt: Float = 60 * .pi / 180
+
+    let scene = SCNScene()
+    let camera = SCNNode()
+
+    /// Sits at the phone and turns with it. The camera and the white ball hang off it.
+    private let phone = SCNNode()
+    private var pointCount = 0
+    private var photoCount = 0
+
+    private struct Motion {
+        var target: (position: SIMD3<Float>, turn: simd_quatf)?
+        var lastFrame: TimeInterval?
+    }
+    /// SceneKit draws on its own thread, while new positions arrive on the main thread.
+    private let motion = OSAllocatedUnfairLock(uncheckedState: Motion())
+
+    override init() {
+        super.init()
+        camera.camera = SCNCamera()
+        camera.camera?.fieldOfView = 46
+        camera.camera?.zNear = 0.1
+        camera.camera?.zFar = 40
+        let tilt = simd_quatf(angle: -Self.viewTilt, axis: [1, 0, 0])
+        camera.simdOrientation = tilt
+        camera.simdPosition = tilt.act([0, 0, Self.viewDistance])
+        phone.addChildNode(camera)
+
+        let ball = SCNSphere(radius: 0.13)
+        ball.firstMaterial?.lightingModel = .lambert
+        ball.firstMaterial?.diffuse.contents = UIColor.white
+        ball.firstMaterial?.readsFromDepthBuffer = false
+        let ballNode = SCNNode(geometry: ball)
+        ballNode.renderingOrder = 10
+        phone.addChildNode(ballNode)
+
+        for (type, intensity) in [(SCNLight.LightType.directional, 500.0), (.ambient, 600.0)] {
+            let light = SCNNode()
+            light.light = SCNLight()
+            light.light?.type = type
+            light.light?.intensity = intensity
+            light.simdOrientation = simd_quatf(angle: -1.2, axis: [1, 0, 0])
+            phone.addChildNode(light)
+        }
+        scene.rootNode.addChildNode(phone)
+    }
+
+    /// Adds what is new. Scans only ever grow, so nothing already in the scene has to change.
+    func update(points: [MapPoint], photos: [MapPhoto], pose: simd_float4x4) {
+        if points.count > pointCount {
+            scene.rootNode.addChildNode(Self.stars(points[pointCount...]))
+            pointCount = points.count
+        }
+        for photo in photos.dropFirst(photoCount) {
+            scene.rootNode.addChildNode(Self.floating(photo))
+        }
+        photoCount = max(photoCount, photos.count)
+
+        let target = (position: pose.position, turn: Self.heading(of: pose))
+        let isFirst = motion.withLockUnchecked { motion in
+            defer { motion.target = target }
+            return motion.target == nil
+        }
+        if isFirst {
+            phone.simdPosition = target.position
+            phone.simdOrientation = target.turn
+        }
+    }
+
+    /// Positions arrive a few times a second, so glide towards the newest one on every frame.
+    func renderer(_ renderer: SCNSceneRenderer, updateAtTime time: TimeInterval) {
+        let step = motion.withLockUnchecked { motion in
+            defer { motion.lastFrame = time }
+            return (target: motion.target, elapsed: motion.lastFrame.map { time - $0 } ?? 0)
+        }
+        guard let target = step.target else { return }
+        let share = 1 - exp(-Float(step.elapsed) / 0.18)
+        phone.simdPosition += (target.position - phone.simdPosition) * share
+        phone.simdOrientation = simd_slerp(phone.simdOrientation, target.turn, share)
+    }
+
+    static func heading(of pose: simd_float4x4) -> simd_quatf {
+        let forward = ScanMap.axes(of: pose).forward
+        return simd_quatf(angle: atan2(-forward.x, -forward.z), axis: [0, 1, 0])
+    }
+
+    private static func stars(_ points: ArraySlice<MapPoint>) -> SCNNode {
+        let positions = SCNGeometrySource(vertices: points.map { SCNVector3($0.position) })
+        // SceneKit takes vertex colours as linear light, and the photos' colours are sRGB.
+        let colors = points.map { point in
+            SIMD3<Float>(pow(point.color.x, 2.2), pow(point.color.y, 2.2), pow(point.color.z, 2.2))
+        }
+        let colorSource = SCNGeometrySource(
+            data: colors.withUnsafeBytes { Data($0) }, semantic: .color, vectorCount: colors.count,
+            usesFloatComponents: true, componentsPerVector: 3, bytesPerComponent: MemoryLayout<Float>.size,
+            dataOffset: 0, dataStride: MemoryLayout<SIMD3<Float>>.stride)
+        let element = SCNGeometryElement(indices: Array(0..<Int32(points.count)), primitiveType: .point)
+        element.pointSize = 0.045
+        element.minimumPointScreenSpaceRadius = 1.5
+        element.maximumPointScreenSpaceRadius = 7
+        let geometry = SCNGeometry(sources: [positions, colorSource], elements: [element])
+        geometry.firstMaterial?.lightingModel = .constant
+        return SCNNode(geometry: geometry)
+    }
+
+    private static func floating(_ photo: MapPhoto) -> SCNNode {
+        let size = CGSize(width: 96, height: 128)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        // Drawing it also turns the picture upright, which SceneKit wouldn't do by itself.
+        let framed = UIGraphicsImageRenderer(size: size, format: format).image { context in
+            UIColor.white.setFill()
+            context.fill(CGRect(origin: .zero, size: size))
+            photo.preview.draw(in: CGRect(origin: .zero, size: size).insetBy(dx: 5, dy: 5))
+        }
+        let plane = SCNPlane(width: 0.27, height: 0.36)
+        plane.firstMaterial?.lightingModel = .constant
+        plane.firstMaterial?.diffuse.contents = framed
+        plane.firstMaterial?.isDoubleSided = true
+        let node = SCNNode(geometry: plane)
+        node.simdPosition = photo.pose.position
+        // Upright photos would be thin slivers from above, so they lean back towards the viewer.
+        node.simdOrientation = heading(of: photo.pose) * simd_quatf(angle: -0.75, axis: [1, 0, 0])
+        return node
     }
 }

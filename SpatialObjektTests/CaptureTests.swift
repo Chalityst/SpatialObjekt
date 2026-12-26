@@ -1,4 +1,4 @@
-import simd
+import SceneKit
 import SwiftUI
 import XCTest
 @testable import SpatialObjekt
@@ -59,16 +59,26 @@ final class CaptureTests: XCTestCase {
         XCTAssertEqual(simd_distance(axes.forward, [0, 0, -1]), 0, accuracy: 1e-5)
     }
 
-    func testMapPutsThePhoneInTheMiddleAndNearThingsBigger() throws {
-        let viewer = ScanMap.Viewer(pose: pose(), size: CGSize(width: 200, height: 100))
-        let phone = try XCTUnwrap(viewer.project(.zero))
-        XCTAssertEqual(phone.spot.x, 100, accuracy: 0.01)
-        XCTAssertEqual(phone.spot.y, 50, accuracy: 0.01)
-        let ahead = try XCTUnwrap(viewer.project([0, 0, -1]))
-        XCTAssertLessThan(ahead.spot.y, phone.spot.y, "ahead is up")
-        XCTAssertGreaterThan(try XCTUnwrap(viewer.project([1, 0, 0])).spot.x, phone.spot.x)
-        XCTAssertLessThan(ahead.scale, phone.scale, "further from the viewer is smaller")
-        XCTAssertEqual(viewer.turn(of: pose(turn: -0.5)), 0.5, accuracy: 1e-4)
+    @MainActor
+    func testMapFollowsThePhone() {
+        let map = ScanMapScene()
+        let view = SCNView(frame: CGRect(x: 0, y: 0, width: 200, height: 134))
+        view.scene = map.scene
+        view.pointOfView = map.camera
+        map.update(points: [], photos: [], pose: pose())
+        XCTAssertEqual(view.projectPoint(SCNVector3(0, 0, 0)).x, 100, accuracy: 1)
+        XCTAssertEqual(view.projectPoint(SCNVector3(0, 0, 0)).y, 67, accuracy: 1)
+        XCTAssertLessThan(view.projectPoint(SCNVector3(0, 0, -1)).y, 60, "ahead is up")
+        XCTAssertGreaterThan(view.projectPoint(SCNVector3(1, 0, 0)).x, 110)
+
+        // The phone moves 1 m to the right. The map glides there instead of jumping.
+        map.update(points: [], photos: [], pose: pose(x: 1))
+        map.renderer(view, updateAtTime: 0)
+        map.renderer(view, updateAtTime: 0.05)
+        let early = view.projectPoint(SCNVector3(1, 0, 0)).x
+        map.renderer(view, updateAtTime: 3)
+        XCTAssertGreaterThan(early, 105)
+        XCTAssertEqual(view.projectPoint(SCNVector3(1, 0, 0)).x, 100, accuracy: 1)
     }
 
     // MARK: File format
@@ -216,11 +226,22 @@ final class CaptureTests: XCTestCase {
         RunLoop.main.run(until: .now + 1)
         let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
             window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
+            // Screenshots taken this way leave out SceneKit, so add the map's own picture.
+            for map in Self.sceneViews(in: window) {
+                let frame = map.convert(map.bounds, to: window)
+                UIBezierPath(roundedRect: frame, cornerRadius: 24).addClip()
+                map.snapshot().draw(in: frame)
+            }
         }
         window.isHidden = true
         let data = try XCTUnwrap(image.pngData())
         let folder = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../build/screens")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         try data.write(to: folder.appending(path: "\(name).png"))
+    }
+
+    @MainActor
+    private static func sceneViews(in view: UIView) -> [SCNView] {
+        view.subviews.flatMap { ($0 as? SCNView).map { [$0] } ?? sceneViews(in: $0) }
     }
 }
