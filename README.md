@@ -40,7 +40,8 @@ pixi run build "C:\path\to\Scan.zip" --quality draft
 ```
 
 `blockout` takes seconds. `build` takes much longer, because it measures depth in every photo on the
-processor, so start with `draft`. Results go to `pc/out`. `pixi run build --help` lists the settings.
+processor, so start with `draft`. A 48-photo test took 13 minutes in draft on a
+4-core machine; expect the time to grow with the number of photos. Results go to `pc/out`. `pixi run build --help` lists the settings.
 
 `out/work/colmap` holds the photos and refined cameras in COLMAP format, which Gaussian splat trainers
 also read. Studio imports meshes, not splats, so the tool doesn't make them.
