@@ -16,6 +16,7 @@ openmvs = { version = ">=2.4", build = "cpu*" }
 [feature.test.dependencies]
 pytest = "*"
 embreex = "*"
+rtree = "*"
 
 [environments]
 default = []

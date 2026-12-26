@@ -1,2 +1,63 @@
 # SpatialObjekt
-A creation of SpatialObjekt
+
+Scan a real place with an iPhone and turn it into a Roblox map. It works without LiDAR; the phone it
+is made for is the iPhone XS Max.
+
+1. **The iPhone app** (`SpatialObjekt/`) takes photos as you walk and records where each one was taken,
+   along with the floors, walls and tables it finds.
+2. **The PC tool** (`pc/`) turns that scan into files for Roblox Studio, at real size:
+   - a textured mesh (`.glb`), cut into pieces that fit Studio's limit of 20,000 triangles each
+   - a blockout (`.rbxmx`) with a plain Roblox part for every flat surface
+
+## Install the app
+
+You need a Mac with Xcode 16 or later. Intel machines stop at macOS 26 and Xcode 26, which is fine.
+
+1. Open `SpatialObjekt.xcodeproj`.
+2. Select the SpatialObjekt target, open Signing & Capabilities and pick your team. A free Apple ID
+   works; the app then has to be installed again every 7 days.
+3. If Xcode says the bundle identifier is taken, change `com.chalityst.SpatialObjekt` to your own.
+4. Plug in the iPhone, choose it at the top of the window and press Run. The simulator has no camera.
+
+## Scan
+
+- **Auto** takes a photo each time you have moved or turned enough. **Manual** takes one per tap.
+- Blue areas still need photos. White lines are flat surfaces that will become parts.
+- Walk sideways around the place, once looking across and once looking down. 100 to 300 photos suit a
+  room. Turning on the spot gives no depth.
+- Blank walls, glass, mirrors and moving people don't scan well.
+
+The arrow finishes the scan. Share it as a `.zip` from the list, or copy it with the Files app.
+
+## Make the Roblox files
+
+Install [pixi](https://pixi.sh), then on Windows or Linux:
+
+```
+cd pc
+pixi run blockout "C:\path\to\Scan.zip"
+pixi run build "C:\path\to\Scan.zip" --quality draft
+```
+
+`blockout` takes seconds. `build` takes much longer, because it measures depth in every photo on the
+processor, so start with `draft`. Results go to `pc/out`. `pixi run build --help` lists the settings.
+
+`out/work/colmap` holds the photos and refined cameras in COLMAP format, which Gaussian splat trainers
+also read. Studio imports meshes, not splats, so the tool doesn't make them.
+
+## Put it in Roblox Studio
+
+1. Import the `.glb` with the 3D Importer. Keep **Scale Unit** on **Studs**, and turn on **Insert
+   Using Scene Position** so it lines up with the blockout.
+2. Select the imported model and paste `out/studio_setup.luau` into the command bar. It anchors the
+   pieces, turns on collisions that follow their shape and adds a spawn point.
+3. For the blockout, drag the `.rbxmx` into the 3D view, or right-click Workspace and choose Insert
+   from File.
+
+A scan is a starting point. The best-playing maps usually use the blockout for floors and walls, and
+keep scanned pieces for the things that make the place recognisable.
+
+## Tests
+
+- App: Product > Test in Xcode, on any iPhone simulator.
+- PC tool: `cd pc && pixi run -e test test`. It includes a full run on a rendered room.

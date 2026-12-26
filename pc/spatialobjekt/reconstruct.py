@@ -9,7 +9,7 @@ from .scan import ScanError
 
 # How many times photos are halved before depth matching (each step is about 4x faster), and how
 # many extra passes check each photo's depth against its neighbours.
-QUALITY = {"draft": (2, 0), "normal": (1, 2), "high": (0, 2)}
+QUALITY = {"draft": (2, 0), "normal": (1, 1), "high": (0, 2)}
 
 
 def _run(step: str, tool: str, arguments: list, work: Path):
@@ -44,7 +44,8 @@ def reconstruct(colmap: Path, work: Path, quality: str, triangles: int) -> Path:
          ["scene.mvs", "-o", "dense.mvs", "--resolution-level", halvings, "--geometric-iters", passes,
           "--estimate-roi", 0, "--remove-dmaps", 1, *whole], folder)
     _run("Building the mesh", "ReconstructMesh",
-         ["dense.mvs", "-p", "dense.ply", "-o", "mesh.ply", "--target-face-num", triangles, *whole],
+         ["dense.mvs", "-p", "dense.ply", "-o", "mesh.ply", "--target-face-num", triangles,
+          "--min-point-distance", 2.5, *whole],
          folder)
     _run("Adding colour from the photos", "TextureMesh",
          ["dense.mvs", "-m", "mesh.ply", "-o", "textured.obj", "--export-type", "obj",
