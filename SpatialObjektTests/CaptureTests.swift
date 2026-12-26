@@ -124,6 +124,39 @@ final class CaptureTests: XCTestCase {
     }
 
     @MainActor
+    func testDrawsTheOtherScreens() throws {
+        let library = ScanLibrary()
+        library.scans.forEach(library.delete)
+        try draw("library-empty", LibraryView().environmentObject(library))
+
+        for (photos, planes, color) in [(184, 9, UIColor.systemTeal), (66, 4, .systemOrange)] {
+            let new = library.newFolder(now: Date(timeIntervalSinceReferenceDate: Double(photos) * 1e6))
+            try FileManager.default.createDirectory(
+                at: new.folder.appending(path: "images"), withIntermediateDirectories: true)
+            let photo = UIGraphicsImageRenderer(size: CGSize(width: 400, height: 300)).image { context in
+                color.setFill()
+                context.fill(CGRect(x: 0, y: 0, width: 400, height: 300))
+            }
+            try XCTUnwrap(photo.jpegData(compressionQuality: 0.8))
+                .write(to: new.folder.appending(path: "images/00001.jpg"))
+            let frame = ScanFile.Frame(
+                file: "00001.jpg", width: 400, height: 300, fx: 1, fy: 1, cx: 1, cy: 1, time: 0, transform: [])
+            let plane = ScanFile.Plane(
+                alignment: "horizontal", classification: "floor", width: 1, length: 1, transform: [])
+            let file = ScanFile(
+                name: new.name, device: "iPhone", frames: Array(repeating: frame, count: photos),
+                planes: Array(repeating: plane, count: planes))
+            try JSONEncoder().encode(file).write(to: new.folder.appending(path: "scan.json"))
+        }
+        library.reload()
+        XCTAssertEqual(library.scans.count, 2)
+        try draw("library", LibraryView().environmentObject(library))
+        try draw("help", CaptureHelp())
+        library.scans.forEach(library.delete)
+        XCTAssertTrue(library.scans.isEmpty)
+    }
+
+    @MainActor
     private func draw(
         _ name: String, photoCount: Int, isRunning: Bool, hint: String?, map: ScanMap,
         preview: UIImage?, grid: CoverageGrid?
@@ -135,11 +168,17 @@ final class CaptureTests: XCTestCase {
                 mode: .auto, isRunning: isRunning, hint: hint, photoCount: photoCount,
                 lastPreview: preview, map: map, select: { _ in }, shutter: {}, close: {}, finish: {})
         }
+        try draw(name, screen)
+    }
+
+    @MainActor
+    private func draw(_ name: String, _ screen: some View) throws {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
         let window = UIWindow(windowScene: scene)
-        window.rootViewController = UIHostingController(rootView: screen)
+        window.rootViewController = UIHostingController(rootView: screen.preferredColorScheme(.dark))
+        window.overrideUserInterfaceStyle = .dark
         window.makeKeyAndVisible()
-        RunLoop.main.run(until: .now + 0.5)
+        RunLoop.main.run(until: .now + 1)
         let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
             window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
         }

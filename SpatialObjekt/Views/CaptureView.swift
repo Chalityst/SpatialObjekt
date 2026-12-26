@@ -188,7 +188,7 @@ struct CaptureControls: View {
     }
 }
 
-private struct CaptureHelp: View {
+struct CaptureHelp: View {
     var body: some View {
         NavigationStack {
             List {
