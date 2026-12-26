@@ -140,9 +140,9 @@ final class ScanMapScene: NSObject, SCNSceneRendererDelegate {
             usesFloatComponents: true, componentsPerVector: 3, bytesPerComponent: MemoryLayout<Float>.size,
             dataOffset: 0, dataStride: MemoryLayout<SIMD3<Float>>.stride)
         let element = SCNGeometryElement(indices: Array(0..<Int32(points.count)), primitiveType: .point)
-        element.pointSize = 0.045
+        element.pointSize = 0.036
         element.minimumPointScreenSpaceRadius = 1.5
-        element.maximumPointScreenSpaceRadius = 7
+        element.maximumPointScreenSpaceRadius = 6
         let geometry = SCNGeometry(sources: [positions, colorSource], elements: [element])
         geometry.firstMaterial?.lightingModel = .constant
         return SCNNode(geometry: geometry)
@@ -158,7 +158,7 @@ final class ScanMapScene: NSObject, SCNSceneRendererDelegate {
             context.fill(CGRect(origin: .zero, size: size))
             photo.preview.draw(in: CGRect(origin: .zero, size: size).insetBy(dx: 5, dy: 5))
         }
-        let plane = SCNPlane(width: 0.27, height: 0.36)
+        let plane = SCNPlane(width: 0.24, height: 0.32)
         plane.firstMaterial?.lightingModel = .constant
         plane.firstMaterial?.diffuse.contents = framed
         plane.firstMaterial?.isDoubleSided = true

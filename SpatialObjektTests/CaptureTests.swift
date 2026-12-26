@@ -73,12 +73,13 @@ final class CaptureTests: XCTestCase {
 
         // The phone moves 1 m to the right. The map glides there instead of jumping.
         map.update(points: [], photos: [], pose: pose(x: 1))
-        map.renderer(view, updateAtTime: 0)
-        map.renderer(view, updateAtTime: 0.05)
-        let early = view.projectPoint(SCNVector3(1, 0, 0)).x
-        map.renderer(view, updateAtTime: 3)
-        XCTAssertGreaterThan(early, 105)
-        XCTAssertEqual(view.projectPoint(SCNVector3(1, 0, 0)).x, 100, accuracy: 1)
+        map.renderer(view, updateAtTime: 100)
+        map.renderer(view, updateAtTime: 100.05)
+        let early = map.camera.simdWorldPosition.x
+        map.renderer(view, updateAtTime: 103)
+        XCTAssertGreaterThan(early, 0.1)
+        XCTAssertLessThan(early, 0.5)
+        XCTAssertEqual(map.camera.simdWorldPosition.x, 1, accuracy: 0.01)
     }
 
     // MARK: File format

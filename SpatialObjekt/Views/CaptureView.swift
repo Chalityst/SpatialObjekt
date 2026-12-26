@@ -102,7 +102,7 @@ struct CaptureControls: View {
             if photoCount > 0 {
                 map
                     .frame(width: 200, height: 134)
-                    .background(.black.opacity(0.2))
+                    .background(.black.opacity(0.12))
                     .clipShape(.rect(cornerRadius: 24))
                     .overlay(RoundedRectangle(cornerRadius: 24).stroke(.white.opacity(0.6)))
             }
