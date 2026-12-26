@@ -49,5 +49,8 @@ def reconstruct(colmap: Path, work: Path, quality: str, triangles: int) -> Path:
          folder)
     _run("Adding colour from the photos", "TextureMesh",
          ["dense.mvs", "-m", "mesh.ply", "-o", "textured.obj", "--export-type", "obj",
-          "--max-texture-size", 8192], folder)
+          "--max-texture-size", 8192,
+          "--empty-color", 0x808080,  # grey where no photo looked; the default is bright orange
+          # Seam levelling left most of the texture black when tested with conda-forge's 2.4.0.
+          "--global-seam-leveling", 0, "--local-seam-leveling", 0], folder)
     return folder / "textured.obj"

@@ -20,7 +20,14 @@ def test_room_comes_out_the_right_size(tmp_path):
     assert len(scene.geometry) >= 4
     for mesh in scene.geometry.values():
         assert 0 < len(mesh.faces) <= 8000
-        assert max(mesh.visual.material.baseColorTexture.size) <= 1024
+        texture = mesh.visual.material.baseColorTexture
+        assert max(texture.size) <= 1024
+        # The room has no black in it, so black means the texture was lost on the way.
+        middles = mesh.visual.uv[mesh.faces].mean(axis=1)
+        middles[:, 1] = 1 - middles[:, 1]
+        pixels = np.asarray(texture.convert("RGB"))
+        x, y = np.clip(middles * texture.size, 0, np.array(texture.size) - 1).astype(int).T
+        assert (pixels[y, x].max(axis=1) < 20).mean() < 0.02
 
     # Compare with the true room, moved to Roblox's origin and scale the same way.
     truth.apply_translation([0, -synthetic.FLOOR_Y, 0])
