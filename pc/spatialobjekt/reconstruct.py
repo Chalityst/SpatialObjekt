@@ -12,15 +12,21 @@ from .scan import ScanError
 QUALITY = {"draft": (2, 0), "normal": (1, 1), "high": (0, 2)}
 
 
+TOOLS = ("InterfaceCOLMAP", "DensifyPointCloud", "ReconstructMesh", "TextureMesh")
+
+
+def check_tools():
+    for tool in TOOLS:
+        if shutil.which(tool) is None:
+            raise ScanError(f"{tool} isn't installed. Start this with pixi: pixi run build ...")
+
+
 def _run(step: str, tool: str, arguments: list, work: Path):
-    executable = shutil.which(tool)
-    if executable is None:
-        raise ScanError(f"{tool} isn't installed. Run this tool through pixi: pixi run build ...")
     log = work / f"{tool}.txt"
     print(f"  {step}...", end="", flush=True)
     start = time.monotonic()
     with log.open("w", encoding="utf-8") as output:
-        result = subprocess.run([executable, "-w", ".", *map(str, arguments)], cwd=work,
+        result = subprocess.run([shutil.which(tool), "-w", ".", *map(str, arguments)], cwd=work,
                                 stdout=output, stderr=subprocess.STDOUT)
     if result.returncode != 0:
         print()

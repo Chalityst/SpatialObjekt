@@ -53,6 +53,7 @@ def main() -> int:
         if options.command == "build":
             # Imported late so that blockout works without the reconstruction tools.
             from . import poses, reconstruct, roblox
+            reconstruct.check_tools()
             print("Refining camera positions...")
             colmap = poses.refine(captured, work)
             print("Building the mesh. This is the slow part.")
