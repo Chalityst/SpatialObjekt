@@ -59,6 +59,18 @@ final class CaptureTests: XCTestCase {
         XCTAssertEqual(simd_distance(axes.forward, [0, 0, -1]), 0, accuracy: 1e-5)
     }
 
+    func testMapPutsThePhoneInTheMiddleAndNearThingsBigger() throws {
+        let viewer = ScanMap.Viewer(pose: pose(), size: CGSize(width: 200, height: 100))
+        let phone = try XCTUnwrap(viewer.project(.zero))
+        XCTAssertEqual(phone.spot.x, 100, accuracy: 0.01)
+        XCTAssertEqual(phone.spot.y, 50, accuracy: 0.01)
+        let ahead = try XCTUnwrap(viewer.project([0, 0, -1]))
+        XCTAssertLessThan(ahead.spot.y, phone.spot.y, "ahead is up")
+        XCTAssertGreaterThan(try XCTUnwrap(viewer.project([1, 0, 0])).spot.x, phone.spot.x)
+        XCTAssertLessThan(ahead.scale, phone.scale, "further from the viewer is smaller")
+        XCTAssertEqual(viewer.turn(of: pose(turn: -0.5)), 0.5, accuracy: 1e-4)
+    }
+
     // MARK: File format
 
     func testPlaneOffsetIsFoldedIntoItsTransform() {
@@ -94,23 +106,46 @@ final class CaptureTests: XCTestCase {
     /// the pictures so that layout changes can be looked at.
     @MainActor
     func testDrawsTheCaptureScreen() throws {
+        // A made-up office: orange shelves on two sides, a brown desk, and loose points in between.
+        var random = SystemRandomNumberGenerator()
+        func number(_ range: ClosedRange<Float>) -> Float { .random(in: range, using: &random) }
+        let books: [SIMD3<Float>] = [[0.9, 0.9, 0.88], [0.9, 0.3, 0.12], [0.35, 0.6, 0.75], [0.85, 0.75, 0.3], [0.5, 0.5, 0.5]]
         var points: [MapPoint] = []
-        for i in 0..<900 {
-            let a = Float(i) * 0.7
-            let r = 1.6 + 0.9 * abs(sin(Float(i) * 1.3))
-            points.append(MapPoint(
-                position: [r * cos(a), 0, r * sin(a)],
-                color: [0.6 + 0.4 * sin(a), 0.55, 0.5 + 0.4 * cos(a)]))
+        for i in 0..<1500 {
+            let shelf: Float = [-0.9, -0.4, 0.1, 0.6][i % 4]
+            let position: SIMD3<Float> = switch i % 5 {
+            case 0, 1: [number(-2...2), shelf + number(0...0.3), -1.9 + number(-0.15...0.15)]
+            case 2: [1.9 + number(-0.15...0.15), shelf + number(0...0.3), number(-1.9...1.5)]
+            case 3: [number(-1.4...0.2), -0.6 + number(0...0.15), number(-1.2...(-0.3))]
+            default: [number(-2.2...2.2), number(-1.3...0.8), number(-2...2)]
+            }
+            let color = i % 5 == 3 ? SIMD3<Float>(0.72, 0.5, 0.3) : books.randomElement(using: &random)!
+            points.append(MapPoint(position: position, color: color * number(0.75...1)))
         }
-        let preview = UIGraphicsImageRenderer(size: CGSize(width: 60, height: 80)).image { context in
-            UIColor.systemOrange.setFill()
-            context.fill(CGRect(x: 0, y: 0, width: 60, height: 80))
+        func shelfPhoto(_ seed: Int) -> UIImage {
+            UIGraphicsImageRenderer(size: CGSize(width: 60, height: 80)).image { context in
+                UIColor(white: 0.2, alpha: 1).setFill()
+                context.fill(CGRect(x: 0, y: 0, width: 60, height: 80))
+                for i in 0..<18 {
+                    let color = books[(i * 3 + seed) % books.count]
+                    UIColor(red: CGFloat(color.x), green: CGFloat(color.y), blue: CGFloat(color.z), alpha: 1).setFill()
+                    context.fill(CGRect(x: i % 6 * 10 + 1, y: i / 6 * 27 + 5 + (i * seed) % 7, width: 8, height: 18))
+                }
+                UIColor(red: 0.88, green: 0.28, blue: 0.1, alpha: 1).setFill()
+                for y in [0, 27, 54, 77] { context.fill(CGRect(x: 0, y: y, width: 60, height: 4)) }
+            }
         }
-        let photos = (0..<14).map { i -> MapPhoto in
-            let angle = Float(i) * 0.4
-            var photo = pose(turn: -angle)
-            photo.columns.3 = [1.2 * cos(angle), 0, 1.2 * sin(angle), 1]
-            return MapPhoto(id: i, pose: photo, preview: preview)
+        let preview = shelfPhoto(1)
+        let spots: [(x: Float, y: Float, z: Float, turn: Float)] = [
+            (-0.3, 0.1, -1.7, 0), (-0.1, 0.1, -1.7, 0.05), (0.1, 0.15, -1.65, 0), (-0.5, 0, -1.1, 0.1),
+            (-1.2, 0, -0.4, 0.05), (-1.0, 0.05, -0.4, 0), (-0.4, 0, -0.5, 0), (0, 0, 0.5, 0),
+            (0.6, 0.2, 0.8, -0.2), (1.2, 0.7, 1.0, -0.4), (1.35, 0.8, 1.05, -0.35), (1.7, 0.3, 0.6, 0.1),
+            (1.9, 0.3, 0.9, -0.5), (-0.8, 0, 0.8, 0), (-0.7, 0, 1.15, 0.05), (-0.6, 0.1, 1.45, 0),
+        ]
+        let photos = spots.enumerated().map { index, spot -> MapPhoto in
+            var photo = pose(turn: spot.turn)
+            photo.columns.3 = [spot.x, spot.y, spot.z, 1]
+            return MapPhoto(id: index, pose: photo, preview: shelfPhoto(index))
         }
         var grid = CoverageGrid()
         for i in grid.covered.indices {

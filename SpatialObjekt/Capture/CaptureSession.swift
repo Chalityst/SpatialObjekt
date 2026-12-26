@@ -220,13 +220,13 @@ final class CaptureSession: NSObject, ObservableObject, ARSessionDelegate {
     }
 
     private func addPoints(_ frame: ARFrame) {
-        guard let features = frame.rawFeaturePoints?.points, points.count < 6000 else { return }
+        guard let features = frame.rawFeaturePoints?.points, points.count < 8000 else { return }
         let size = frame.camera.imageResolution
         var positions: [SIMD3<Float>] = []
         var pixels: [SIMD2<Int>] = []
         for point in features {
-            // One point for every 5 cm cube keeps the map light.
-            let cell = SIMD3<Int32>((point / 0.05).rounded(.down))
+            // One point for every 4 cm cube keeps the map light.
+            let cell = SIMD3<Int32>((point / 0.04).rounded(.down))
             guard !pointCells.contains(cell) else { continue }
             let pixel = frame.camera.projectPoint(point, orientation: .landscapeRight, viewportSize: size)
             guard pixel.x >= 0, pixel.y >= 0, pixel.x < size.width, pixel.y < size.height else { continue }
