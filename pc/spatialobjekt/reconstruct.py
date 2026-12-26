@@ -1,0 +1,52 @@
+"""Builds a textured mesh from refined cameras, using OpenMVS."""
+
+import shutil
+import subprocess
+import time
+from pathlib import Path
+
+from .scan import ScanError
+
+# How many times photos are halved before depth matching (each step is about 4x faster), and how
+# many extra passes check each photo's depth against its neighbours.
+QUALITY = {"draft": (2, 0), "normal": (1, 2), "high": (0, 2)}
+
+
+def _run(step: str, tool: str, arguments: list, work: Path):
+    executable = shutil.which(tool)
+    if executable is None:
+        raise ScanError(f"{tool} isn't installed. Run this tool through pixi: pixi run build ...")
+    log = work / f"{tool}.txt"
+    print(f"  {step}...", end="", flush=True)
+    start = time.monotonic()
+    with log.open("w", encoding="utf-8") as output:
+        result = subprocess.run([executable, "-w", ".", *map(str, arguments)], cwd=work,
+                                stdout=output, stderr=subprocess.STDOUT)
+    if result.returncode != 0:
+        print()
+        raise ScanError(f"{tool} failed while {step.lower()}. Its log is in {log}.")
+    print(f" {(time.monotonic() - start) / 60:.1f} min")
+
+
+def reconstruct(colmap: Path, work: Path, quality: str, triangles: int) -> Path:
+    """Returns the textured mesh as an .obj, in ARKit's world axes and metres."""
+    folder = work / "mvs"
+    shutil.rmtree(folder, ignore_errors=True)
+    folder.mkdir(parents=True)
+    colmap = colmap.resolve()
+
+    _run("Loading cameras", "InterfaceCOLMAP",
+         ["-i", colmap, "-o", "scene.mvs", "--image-folder", colmap / "images"], folder)
+    # The default region of interest suits one object on a table and would cut walls off a room.
+    whole = ["--crop-to-roi", 0]
+    halvings, passes = QUALITY[quality]
+    _run("Measuring depth in every photo", "DensifyPointCloud",
+         ["scene.mvs", "-o", "dense.mvs", "--resolution-level", halvings, "--geometric-iters", passes,
+          "--estimate-roi", 0, "--remove-dmaps", 1, *whole], folder)
+    _run("Building the mesh", "ReconstructMesh",
+         ["dense.mvs", "-p", "dense.ply", "-o", "mesh.ply", "--target-face-num", triangles, *whole],
+         folder)
+    _run("Adding colour from the photos", "TextureMesh",
+         ["dense.mvs", "-m", "mesh.ply", "-o", "textured.obj", "--export-type", "obj",
+          "--max-texture-size", 8192], folder)
+    return folder / "textured.obj"

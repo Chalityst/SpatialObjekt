@@ -1,0 +1,273 @@
+import ARKit
+import Combine
+import UIKit
+
+struct MapPoint {
+    var position: SIMD3<Float>
+    var color: SIMD3<Float>
+}
+
+struct MapPhoto: Identifiable {
+    let id: Int
+    var pose: simd_float4x4
+    var preview: UIImage
+}
+
+/// Runs ARKit, takes photos and keeps what the capture screen shows. Everything here runs on the
+/// main thread, which is also where ARKit calls its delegate by default.
+final class CaptureSession: NSObject, ObservableObject, ARSessionDelegate {
+    enum Mode: String, CaseIterable {
+        case auto = "Auto"
+        case manual = "Manual"
+    }
+
+    static let maximumPhotos = 500
+
+    let session = ARSession()
+
+    @Published var mode = Mode.auto
+    @Published private(set) var isRunning = false
+    @Published private(set) var hint: String? = "Starting camera"
+    @Published private(set) var photoCount = 0
+    @Published private(set) var photos: [MapPhoto] = []
+    @Published private(set) var points: [MapPoint] = []
+    @Published private(set) var pose = matrix_identity_float4x4
+    @Published private(set) var coverage = CoverageGrid()
+    @Published var error: String?
+
+    var viewSize = CGSize.zero
+
+    private let folder: URL
+    private var file: ScanFile
+    private var gate = CaptureGate()
+    private let writer = PhotoWriter()
+    private var coveragePhotos: [Coverage.Photo] = []
+    private var pointCells: Set<SIMD3<Int32>> = []
+    private var lastRefresh: TimeInterval = 0
+    private var manualRequested = false
+    private var nextNumber = 1
+
+    init(folder: URL, name: String) {
+        self.folder = folder
+        file = ScanFile(name: name, device: UIDevice.current.model)
+        super.init()
+        session.delegate = self
+    }
+
+    // MARK: Controls
+
+    func start() {
+        guard ARWorldTrackingConfiguration.isSupported else {
+            error = "This device can't track its position, so it can't scan."
+            return
+        }
+        do {
+            try FileManager.default.createDirectory(
+                at: folder.appending(path: "images"), withIntermediateDirectories: true)
+        } catch {
+            self.error = "Can't create the scan folder. \(error.localizedDescription)"
+            return
+        }
+        let configuration = ARWorldTrackingConfiguration()
+        configuration.planeDetection = [.horizontal, .vertical]
+        let formats = ARWorldTrackingConfiguration.supportedVideoFormats
+        if let sharpest = formats.max(by: {
+            $0.imageResolution.width * $0.imageResolution.height
+                < $1.imageResolution.width * $1.imageResolution.height
+        }) {
+            configuration.videoFormat = sharpest
+        }
+        session.run(configuration)
+        UIApplication.shared.isIdleTimerDisabled = true
+    }
+
+    func shutter() {
+        switch mode {
+        case .auto: isRunning.toggle()
+        case .manual: manualRequested = true
+        }
+    }
+
+    func select(_ mode: Mode) {
+        self.mode = mode
+        isRunning = false
+    }
+
+    /// Stops the camera and writes `scan.json` once the last photos are on disk.
+    func finish(completion: @escaping () -> Void) {
+        isRunning = false
+        let anchors = session.currentFrame?.anchors ?? []
+        file.planes = anchors.compactMap { $0 as? ARPlaneAnchor }.map(ScanFile.Plane.init)
+        stop()
+        writer.whenIdle { [self] in
+            save()
+            if error == nil { completion() }
+        }
+    }
+
+    func discard(completion: @escaping () -> Void) {
+        stop()
+        writer.whenIdle { [folder] in
+            try? FileManager.default.removeItem(at: folder)
+            completion()
+        }
+    }
+
+    private func stop() {
+        session.pause()
+        UIApplication.shared.isIdleTimerDisabled = false
+    }
+
+    private func save() {
+        do {
+            file.frames.sort { $0.file < $1.file }
+            try JSONEncoder().encode(file).write(to: folder.appending(path: "scan.json"), options: .atomic)
+        } catch {
+            self.error = "Can't save the scan. \(error.localizedDescription)"
+        }
+    }
+
+    // MARK: ARSessionDelegate
+
+    func session(_ session: ARSession, didUpdate frame: ARFrame) {
+        let camera = frame.camera
+        let decision = gate.update(
+            pose: camera.transform, time: frame.timestamp,
+            exposure: camera.exposureDuration, focalLength: camera.intrinsics[0][0]
+        )
+        let tracking = Self.hint(for: camera.trackingState)
+        let isFull = nextNumber > Self.maximumPhotos
+
+        if tracking == nil, !isFull, !writer.isBusy, decision != .tooFast {
+            if manualRequested || (mode == .auto && isRunning && decision == .capture) {
+                manualRequested = false
+                takePhoto(frame)
+            }
+        }
+
+        // The overlays don't need all 60 frames a second.
+        guard frame.timestamp - lastRefresh > 0.15 else { return }
+        lastRefresh = frame.timestamp
+        pose = camera.transform
+        updateCoverage(frame)
+        let newHint = if let tracking {
+            tracking
+        } else if isFull {
+            "Photo limit reached"
+        } else if decision == .tooFast && (isRunning || manualRequested) {
+            "Move slower"
+        } else if photoCount == 0 {
+            mode == .auto ? "Tap the button, then walk slowly" : "Tap to take a photo"
+        } else {
+            String?.none
+        }
+        if hint != newHint { hint = newHint }
+    }
+
+    func session(_ session: ARSession, didFailWithError error: Error) {
+        isRunning = false
+        self.error = (error as? ARError)?.code == .cameraUnauthorized
+            ? "Allow camera access for SpatialObjekt in Settings, then try again."
+            : error.localizedDescription
+    }
+
+    func sessionWasInterrupted(_ session: ARSession) {
+        isRunning = false
+    }
+
+    func sessionShouldAttemptRelocalization(_ session: ARSession) -> Bool {
+        // Without this, positions after a phone call would start again from zero.
+        true
+    }
+
+    static func hint(for state: ARCamera.TrackingState) -> String? {
+        switch state {
+        case .normal: nil
+        case .notAvailable: "Starting camera"
+        case .limited(.initializing): "Move the phone slowly from side to side"
+        case .limited(.excessiveMotion): "Move slower"
+        case .limited(.insufficientFeatures): "Point at something with more detail or light"
+        case .limited(.relocalizing): "Go back to where you were scanning"
+        case .limited: "Tracking is weak. Move slowly"
+        }
+    }
+
+    // MARK: Photos
+
+    private func takePhoto(_ frame: ARFrame) {
+        let number = nextNumber
+        nextNumber += 1
+        let name = String(format: "%05d.jpg", number)
+        let record = ScanFile.Frame(file: name, camera: frame.camera, time: frame.timestamp)
+        let pose = frame.camera.transform
+        gate.photoTaken(at: pose)
+        addPoints(frame)
+
+        writer.write(frame.capturedImage, to: folder.appending(path: "images/\(name)")) { [self] result in
+            switch result {
+            case .success(let preview):
+                file.frames.append(record)
+                photoCount = file.frames.count
+                photos.append(MapPhoto(id: number, pose: pose, preview: preview))
+                coveragePhotos.append(Coverage.Photo(record, pose: pose))
+                // A crash or flat battery then loses at most ten photos.
+                if photoCount % 10 == 0 { save() }
+            case .failure(let failure):
+                isRunning = false
+                error = "Can't save the photo. \(failure.localizedDescription)"
+            }
+        }
+    }
+
+    private func addPoints(_ frame: ARFrame) {
+        guard let features = frame.rawFeaturePoints?.points, points.count < 6000 else { return }
+        let size = frame.camera.imageResolution
+        var positions: [SIMD3<Float>] = []
+        var pixels: [SIMD2<Int>] = []
+        for point in features {
+            // One point for every 5 cm cube keeps the map light.
+            let cell = SIMD3<Int32>((point / 0.05).rounded(.down))
+            guard !pointCells.contains(cell) else { continue }
+            let pixel = frame.camera.projectPoint(point, orientation: .landscapeRight, viewportSize: size)
+            guard pixel.x >= 0, pixel.y >= 0, pixel.x < size.width, pixel.y < size.height else { continue }
+            pointCells.insert(cell)
+            positions.append(point)
+            pixels.append([Int(pixel.x), Int(pixel.y)])
+        }
+        let colors = PhotoWriter.colors(at: pixels, in: frame.capturedImage)
+        points += zip(positions, colors).map { MapPoint(position: $0, color: $1) }
+    }
+
+    private func updateCoverage(_ frame: ARFrame) {
+        guard viewSize.width > 0, !coveragePhotos.isEmpty else { return }
+        let camera = frame.camera
+        let eye = camera.transform.position
+        let forward = camera.transform.forward
+        let visible = (frame.rawFeaturePoints?.points ?? []).compactMap { point -> (spot: CGPoint, depth: Float)? in
+            let depth = simd_dot(point - eye, forward)
+            guard depth > 0.1 else { return nil }
+            return (camera.projectPoint(point, orientation: .portrait, viewportSize: viewSize), depth)
+        }
+
+        let right = camera.transform.portraitRight
+        let up = camera.transform.portraitUp
+        let projection = camera.projectionMatrix(
+            for: .portrait, viewportSize: viewSize, zNear: 0.01, zFar: 100)
+
+        var grid = CoverageGrid()
+        for row in 0..<CoverageGrid.rows {
+            for column in 0..<CoverageGrid.columns {
+                let x = (CGFloat(column) + 0.5) / CGFloat(CoverageGrid.columns)
+                let y = (CGFloat(row) + 0.5) / CGFloat(CoverageGrid.rows)
+                let spot = CGPoint(x: x * viewSize.width, y: y * viewSize.height)
+                let depth = Coverage.depth(at: spot, near: visible, fallback: 2)
+                let ray = forward
+                    + right * Float(x * 2 - 1) / projection[0][0]
+                    + up * Float(1 - y * 2) / projection[1][1]
+                grid.covered[row * CoverageGrid.columns + column] = Coverage.isCovered(
+                    eye + ray * depth, from: eye, by: coveragePhotos)
+            }
+        }
+        if grid != coverage { coverage = grid }
+    }
+}

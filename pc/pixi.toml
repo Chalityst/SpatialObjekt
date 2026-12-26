@@ -1,0 +1,29 @@
+[workspace]
+name = "spatialobjekt"
+description = "Turns a SpatialObjekt iPhone scan into meshes and parts for Roblox Studio"
+channels = ["conda-forge"]
+platforms = ["win-64", "linux-64"]
+
+[dependencies]
+python = "3.12.*"
+numpy = "*"
+scipy = "*"
+pillow = "*"
+trimesh = "*"
+pycolmap = { version = ">=4.1", build = "cpu*" }
+openmvs = { version = ">=2.4", build = "cpu*" }
+
+[feature.test.dependencies]
+pytest = "*"
+embreex = "*"
+
+[environments]
+default = []
+test = ["test"]
+
+[tasks]
+build = "python -m spatialobjekt build"
+blockout = "python -m spatialobjekt blockout"
+
+[feature.test.tasks]
+test = "python -m pytest -q"

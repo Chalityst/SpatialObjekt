@@ -1,0 +1,96 @@
+"""Fast checks of each step. test_room.py runs the whole tool."""
+
+import json
+import shutil
+import xml.etree.ElementTree as ET
+import zipfile
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from spatialobjekt import blockout, poses, roblox, scan
+
+FIXTURE = Path(__file__).parent / "fixtures" / "scan.json"
+
+
+@pytest.fixture
+def captured(tmp_path):
+    folder = tmp_path / "raw"
+    (folder / "images").mkdir(parents=True)
+    (folder / "images" / "00001.jpg").touch()
+    shutil.copy(FIXTURE, folder)
+    return scan.load(folder, tmp_path)
+
+
+def test_reads_the_app_format(captured):
+    assert captured.name == "Contract check"
+    np.testing.assert_allclose(captured.frames[0].transform[:3, 3], [0.5, 0.25, -1])
+    np.testing.assert_allclose(captured.origin(), [0.5, -1.5, -1])
+
+
+def test_reads_a_zip(captured, tmp_path):
+    archive = tmp_path / "place.zip"
+    with zipfile.ZipFile(archive, "w") as z:
+        z.write(FIXTURE, "Scan 1/scan.json")
+        z.writestr("Scan 1/images/00001.jpg", b"")
+        z.writestr("../escaped.txt", b"")
+    loaded = scan.load(archive, tmp_path / "work")
+    assert len(loaded.frames) == 1
+    assert not (tmp_path / "escaped.txt").exists()
+    assert not (tmp_path / "work" / "escaped.txt").exists()
+
+
+def test_explains_unusable_scans(captured, tmp_path):
+    with pytest.raises(scan.ScanError, match="at least 12"):
+        poses.refine(captured, tmp_path)
+    data = json.loads(FIXTURE.read_text()) | {"version": 99}
+    (captured.root / "scan.json").write_text(json.dumps(data))
+    with pytest.raises(scan.ScanError, match="Update the app"):
+        scan.load(captured.root, tmp_path)
+
+
+def test_floor_part_has_its_top_at_zero(captured, tmp_path):
+    path = tmp_path / "parts.rbxmx"
+    assert blockout.write(captured, path, 1 / 0.28) == 1
+    part = ET.parse(path).getroot().find(".//Item[@class='Part']/Properties")
+    height = float(part.find("Vector3[@name='size']/Y").text)
+    y = float(part.find("CoordinateFrame[@name='CFrame']/Y").text)
+    assert y + height / 2 == pytest.approx(0, abs=1e-4)
+    assert float(part.find("Vector3[@name='size']/X").text) == pytest.approx(3 / 0.28, abs=1e-3)
+
+
+def test_camera_axes_become_colmap_axes():
+    """A point ahead, to the right and above in ARKit must be +Z, +X and -Y in COLMAP."""
+    pose = poses.camera_from_world(np.eye(4))
+    np.testing.assert_allclose(pose * np.array([1.0, 2.0, -3.0]), [1, -2, 3], atol=1e-12)
+
+
+def test_splits_under_the_limit():
+    corners = np.random.default_rng(0).random((25_000, 3, 3))
+    pieces = roblox.split(corners, 10_000)
+    assert max(map(len, pieces)) <= 10_000
+    assert sorted(np.concatenate(pieces)) == list(range(25_000))
+
+
+@pytest.mark.parametrize("limit", [512, 128])
+def test_repacked_texture_keeps_its_colours(limit):
+    """Every triangle must show the same colour after packing, even when it has to shrink."""
+    ramp = np.linspace(0, 255, 400).astype(np.uint8)
+    texture = np.stack(np.broadcast_arrays(ramp[None, :], ramp[:, None], np.uint8(90)), -1)
+    rng = np.random.default_rng(0)
+    corner = rng.uniform(0.05, 0.75, (12, 1, 2))
+    uvs = corner + np.array([[0, 0], [0.15, 0], [0, 0.15]])
+    which = np.arange(12) % 2
+    new, atlas = roblox.repack(uvs, which, [texture, texture[:, ::-1]], limit)
+    assert atlas.shape[0] <= limit
+    assert new.min() >= 0 and new.max() <= 1
+
+    def sample(image, uv):
+        h, w = image.shape[:2]
+        return image[int((1 - uv[1]) * h), int(uv[0] * w)].astype(int)
+
+    for i in range(12):
+        source = [texture, texture[:, ::-1]][which[i]]
+        difference = sample(source, uvs[i].mean(axis=0)) - sample(atlas, new[i].mean(axis=0))
+        assert np.abs(difference).max() <= 8
