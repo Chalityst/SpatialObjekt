@@ -8,3 +8,4 @@ __pycache__/
 *.zip
 *.ipa
 /pc/out/
+Signing.local.xcconfig

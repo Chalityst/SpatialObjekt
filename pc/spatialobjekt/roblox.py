@@ -1,9 +1,3 @@
-"""Cuts a textured mesh into pieces that Roblox Studio accepts.
-
-Studio takes at most 20,000 triangles per mesh, one material per mesh and textures up to
-4096 x 4096, so each piece gets its own triangles and its own packed texture.
-"""
-
 from pathlib import Path
 
 import numpy as np
@@ -13,11 +7,10 @@ from scipy.sparse import coo_matrix
 from scipy.sparse.csgraph import connected_components
 
 MAX_TRIANGLES = 20_000
-PADDING = 4  # texels around each patch, so neighbours don't bleed in at a distance
+PADDING = 4
 
 
 def load_triangles(path: Path):
-    """Returns triangle corners (n,3,3), their UVs (n,3,2), texture index (n,) and the textures."""
     scene = trimesh.load(path, process=False, force="scene")
     corners, uvs, which, textures = [], [], [], []
     for mesh in scene.dump():
@@ -33,7 +26,6 @@ def load_triangles(path: Path):
 
 
 def _groups(keys: np.ndarray) -> np.ndarray:
-    """Labels triangles that share any corner key. keys is (n,3,k)."""
     n = len(keys)
     _, ids = np.unique(keys.reshape(n * 3, -1), axis=0, return_inverse=True)
     ids = ids.reshape(-1)
@@ -43,7 +35,6 @@ def _groups(keys: np.ndarray) -> np.ndarray:
 
 
 def drop_floaters(corners: np.ndarray, smallest: float = 0.3) -> np.ndarray:
-    """Mask of triangles to keep. Drops loose blobs smaller than `smallest` metres across."""
     labels = _groups(np.round(corners, 5))
     keep = np.zeros(len(corners), bool)
     for label in np.unique(labels):
@@ -55,7 +46,6 @@ def drop_floaters(corners: np.ndarray, smallest: float = 0.3) -> np.ndarray:
 
 
 def split(corners: np.ndarray, limit: int) -> list[np.ndarray]:
-    """Halves the mesh across its longest side until every piece is under the limit."""
     centres = corners.mean(axis=1)
 
     def halve(faces):
@@ -70,7 +60,6 @@ def split(corners: np.ndarray, limit: int) -> list[np.ndarray]:
 
 
 def _pack(sizes: np.ndarray, side: int):
-    """Packs rectangles in rows, tallest first. Returns their corners, or None if they don't fit."""
     places = np.zeros_like(sizes)
     x = y = row = 0
     for i in np.lexsort((-sizes[:, 0], -sizes[:, 1])):
@@ -86,13 +75,12 @@ def _pack(sizes: np.ndarray, side: int):
 
 
 def repack(uvs: np.ndarray, which: np.ndarray, textures: list[np.ndarray], limit: int):
-    """Copies only the texture patches these triangles use into one new square texture."""
     pixels = np.empty_like(uvs)
     for index, texture in enumerate(textures):
         height, width = texture.shape[:2]
         mask = which == index
         pixels[mask] = uvs[mask] * (width, height)
-        pixels[mask, :, 1] = height - pixels[mask, :, 1]  # UVs count up from the bottom
+        pixels[mask, :, 1] = height - pixels[mask, :, 1]
 
     keys = np.concatenate(
         [np.round(pixels, 2), np.broadcast_to(which[:, None, None], (len(which), 3, 1))], axis=2)
@@ -106,7 +94,6 @@ def repack(uvs: np.ndarray, which: np.ndarray, textures: list[np.ndarray], limit
     source = np.zeros(count, int)
     source[patch] = which
 
-    # Find the largest scale, up to full detail, at which every patch fits.
     span = high - low
     area = ((span + 2 * PADDING).prod(axis=1)).sum()
     side = min(limit, max(256, 2 ** int(np.ceil(np.log2(np.sqrt(area))))))
@@ -143,10 +130,8 @@ def repack(uvs: np.ndarray, which: np.ndarray, textures: list[np.ndarray], limit
 
 def write(obj: Path, path: Path, origin: np.ndarray, studs_per_metre: float,
           triangles_per_mesh: int, texture_size: int) -> int:
-    """Writes a .glb in studs and returns how many meshes it holds."""
     corners, uvs, which, textures = load_triangles(obj)
     keep = drop_floaters(corners)
-    # Slivers with no area make Studio's importer complain.
     keep &= np.linalg.norm(
         np.cross(corners[:, 1] - corners[:, 0], corners[:, 2] - corners[:, 0]), axis=1) > 1e-10
     corners, uvs, which = corners[keep], uvs[keep], which[keep]
@@ -160,7 +145,7 @@ def write(obj: Path, path: Path, origin: np.ndarray, studs_per_metre: float,
         rows, index = np.unique(np.round(rows, 6), axis=0, return_inverse=True)
         name = f"Scan_{number:02d}"
         image = Image.fromarray(atlas)
-        image.format = "JPEG"  # an 4096 PNG is around 30 MB, the photos were JPEG already
+        image.format = "JPEG"
         material = trimesh.visual.material.PBRMaterial(
             name=name, baseColorTexture=image, metallicFactor=0.0, roughnessFactor=1.0,
             doubleSided=True)

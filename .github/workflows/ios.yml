@@ -43,7 +43,6 @@ jobs:
         with:
           name: screens
           path: build/screens
-      # Unsigned: a sideloading tool signs it with the person's own Apple ID while installing.
       - name: Package for sideloading
         run: |
           mkdir -p build/ipa/Payload

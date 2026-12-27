@@ -2,8 +2,6 @@ import os
 import SceneKit
 import SwiftUI
 
-/// A small live 3D view of the scan: tracked points like stars, with the photos floating among them.
-/// It follows the phone from above and behind, turned so that the way the phone faces is up.
 struct ScanMap: UIViewRepresentable {
     var points: [MapPoint]
     var photos: [MapPhoto]
@@ -29,10 +27,8 @@ struct ScanMap: UIViewRepresentable {
         context.coordinator.update(points: points, photos: photos, pose: pose)
     }
 
-    /// Level directions to the camera's right and ahead of it.
     static func axes(of pose: simd_float4x4) -> (right: SIMD3<Float>, forward: SIMD3<Float>) {
         var ahead = pose.forward
-        // Looking straight down has no heading, so use where the top of the phone points.
         if abs(ahead.y) > 0.95 { ahead = pose.portraitUp }
         ahead.y = 0
         guard simd_length(ahead) > 0.001 else { return ([1, 0, 0], [0, 0, -1]) }
@@ -48,7 +44,6 @@ final class ScanMapScene: NSObject, SCNSceneRendererDelegate {
     let scene = SCNScene()
     let camera = SCNNode()
 
-    /// Sits at the phone and turns with it. The camera and the white ball hang off it.
     private let phone = SCNNode()
     private var pointCount = 0
     private var photoCount = 0
@@ -57,7 +52,6 @@ final class ScanMapScene: NSObject, SCNSceneRendererDelegate {
         var target: (position: SIMD3<Float>, turn: simd_quatf)?
         var lastFrame: TimeInterval?
     }
-    /// SceneKit draws on its own thread, while new positions arrive on the main thread.
     private let motion = OSAllocatedUnfairLock(uncheckedState: Motion())
 
     override init() {
@@ -90,7 +84,6 @@ final class ScanMapScene: NSObject, SCNSceneRendererDelegate {
         scene.rootNode.addChildNode(phone)
     }
 
-    /// Adds what is new. Scans only ever grow, so nothing already in the scene has to change.
     func update(points: [MapPoint], photos: [MapPhoto], pose: simd_float4x4) {
         if points.count > pointCount {
             scene.rootNode.addChildNode(Self.stars(points[pointCount...]))
@@ -112,7 +105,6 @@ final class ScanMapScene: NSObject, SCNSceneRendererDelegate {
         }
     }
 
-    /// Positions arrive a few times a second, so glide towards the newest one on every frame.
     func renderer(_ renderer: SCNSceneRenderer, updateAtTime time: TimeInterval) {
         let step = motion.withLockUnchecked { motion in
             defer { motion.lastFrame = time }
@@ -131,7 +123,6 @@ final class ScanMapScene: NSObject, SCNSceneRendererDelegate {
 
     static func stars(_ points: ArraySlice<MapPoint>) -> SCNNode {
         let positions = SCNGeometrySource(vertices: points.map { SCNVector3($0.position) })
-        // SceneKit takes vertex colours as linear light, and the photos' colours are sRGB.
         let colors = points.map { point in
             SIMD3<Float>(pow(point.color.x, 2.2), pow(point.color.y, 2.2), pow(point.color.z, 2.2))
         }
@@ -151,17 +142,14 @@ final class ScanMapScene: NSObject, SCNSceneRendererDelegate {
     private static func floating(_ photo: MapPhoto) -> SCNNode {
         let node = framed(photo.preview, width: 0.24)
         node.simdPosition = photo.pose.position
-        // Upright photos would be thin slivers from above, so they lean back towards the viewer.
         node.simdOrientation = heading(of: photo.pose) * simd_quatf(angle: -0.75, axis: [1, 0, 0])
         return node
     }
 
-    /// An upright photo with a white edge, standing up and facing +Z.
     static func framed(_ picture: UIImage, width: CGFloat) -> SCNNode {
         let size = CGSize(width: 96, height: 128)
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
-        // Drawing it also turns the picture upright, which SceneKit wouldn't do by itself.
         let framed = UIGraphicsImageRenderer(size: size, format: format).image { context in
             UIColor.white.setFill()
             context.fill(CGRect(origin: .zero, size: size))

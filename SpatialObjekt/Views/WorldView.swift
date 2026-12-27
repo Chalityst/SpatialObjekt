@@ -1,7 +1,6 @@
 import SceneKit
 import SwiftUI
 
-/// A finished scan as a 3D world to turn and zoom.
 struct WorldView: View {
     let scan: Scan
 
@@ -90,7 +89,6 @@ private struct WorldSceneView: UIViewRepresentable {
     }
 
     func updateUIView(_ view: SCNView, context: Context) {
-        // Turn around the middle of the place, not around the camera.
         view.defaultCameraController.target = SCNVector3(world.middle)
     }
 }
@@ -155,16 +153,13 @@ final class WorldScene: ObservableObject {
         }
     }
 
-    /// Leaving the screen cancels loading. Start again from nothing if it comes back.
     private func stopEarly() {
         for group in [surfaces, points, photos] { group.childNodes.forEach { $0.removeFromParentNode() } }
         hasLoaded = false
     }
 
-    /// Looks down into the place from a corner, far enough away to fit it in.
     private func aim(at positions: [SIMD3<Float>]) {
         guard !positions.isEmpty else { return }
-        // A few tracked points always land far away, so leave out the outer edges.
         func range(_ axis: Int) -> (low: Float, high: Float) {
             let values = positions.map { $0[axis] }.sorted()
             let cut = values.count / 25
@@ -173,7 +168,6 @@ final class WorldScene: ObservableObject {
         let (x, y, z) = (range(0), range(1), range(2))
         middle = [(x.low + x.high) / 2, (y.low + y.high) / 2, (z.low + z.high) / 2]
         let radius = max(0.5, simd_length(SIMD3(x.high - x.low, y.high - y.low, z.high - z.low)) / 2)
-        // An upright phone is narrow: SceneKit's 60 degrees run top to bottom.
         camera.simdPosition = middle + simd_normalize(SIMD3(0.55, 0.75, 0.8)) * radius * 3
         camera.simdLook(at: middle)
     }
@@ -184,12 +178,9 @@ final class WorldScene: ObservableObject {
         let material = SCNMaterial()
         material.lightingModel = .constant
         material.diffuse.contents = picture
-        // Surfaces only show from inside the room, so you can look in from outside like a doll's
-        // house. ARKit points a ceiling's normal up, which is out of the room.
         material.cullMode = plane.classification == "ceiling" ? .front : .back
         geometry.materials = [material]
         let node = SCNNode(geometry: geometry)
-        // SceneKit's planes stand up, ARKit's lie down.
         node.simdTransform = transform * simd_float4x4(simd_quatf(angle: -.pi / 2, axis: [1, 0, 0]))
         return node
     }

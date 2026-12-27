@@ -2,7 +2,6 @@ import SceneKit
 import UIKit
 @testable import SpatialObjekt
 
-/// A small made-up office that SceneKit can photograph, since the simulator has no camera.
 enum SampleRoom {
     private struct Surface {
         var name: String
@@ -12,7 +11,6 @@ enum SampleRoom {
         var picture: UIImage
     }
 
-    /// Writes the photos, `scan.json` and `points.ply`. Returns the number of points.
     static func photograph(into folder: URL) throws -> Int {
         try FileManager.default.createDirectory(
             at: folder.appending(path: "images"), withIntermediateDirectories: true)
@@ -46,7 +44,6 @@ enum SampleRoom {
             let target = SIMD3<Float>(-1.6 + share * 2.2, isLow ? -0.9 : -0.2, -1.5)
             camera.simdPosition = eye
             camera.simdLook(at: target)
-            // An upright phone holds its sensor sideways.
             camera.simdOrientation *= simd_quatf(angle: -.pi / 2, axis: [0, 0, 1])
             let name = String(format: "%05d.jpg", i + 1)
             let photo = renderer.snapshot(atTime: 0, with: size, antialiasingMode: .multisampling4X)
@@ -75,7 +72,6 @@ enum SampleRoom {
         return points.count
     }
 
-    /// ARKit's layout: each surface lies in its own XZ plane with its normal along +Y.
     private static func surfaces() -> [Surface] {
         func place(_ position: SIMD3<Float>, x: SIMD3<Float>, normal: SIMD3<Float>) -> simd_float4x4 {
             simd_float4x4(

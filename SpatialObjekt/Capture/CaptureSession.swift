@@ -13,8 +13,6 @@ struct MapPhoto: Identifiable {
     var preview: UIImage
 }
 
-/// Runs ARKit, takes photos and keeps what the capture screen shows. Everything here runs on the
-/// main thread, which is also where ARKit calls its delegate by default.
 final class CaptureSession: NSObject, ObservableObject, ARSessionDelegate {
     enum Mode: String, CaseIterable {
         case auto = "Auto"
@@ -54,8 +52,6 @@ final class CaptureSession: NSObject, ObservableObject, ARSessionDelegate {
         session.delegate = self
     }
 
-    // MARK: Controls
-
     func start() {
         guard ARWorldTrackingConfiguration.isSupported else {
             error = "This device can't track its position, so it can't scan."
@@ -93,7 +89,6 @@ final class CaptureSession: NSObject, ObservableObject, ARSessionDelegate {
         isRunning = false
     }
 
-    /// Stops the camera and writes `scan.json` once the last photos are on disk.
     func finish(completion: @escaping () -> Void) {
         isRunning = false
         let anchors = session.currentFrame?.anchors ?? []
@@ -128,8 +123,6 @@ final class CaptureSession: NSObject, ObservableObject, ARSessionDelegate {
         }
     }
 
-    // MARK: ARSessionDelegate
-
     func session(_ session: ARSession, didUpdate frame: ARFrame) {
         let camera = frame.camera
         let decision = gate.update(
@@ -146,7 +139,6 @@ final class CaptureSession: NSObject, ObservableObject, ARSessionDelegate {
             }
         }
 
-        // The overlays don't need all 60 frames a second.
         guard frame.timestamp - lastRefresh > 0.15 else { return }
         lastRefresh = frame.timestamp
         pose = camera.transform
@@ -177,7 +169,6 @@ final class CaptureSession: NSObject, ObservableObject, ARSessionDelegate {
     }
 
     func sessionShouldAttemptRelocalization(_ session: ARSession) -> Bool {
-        // Without this, positions after a phone call would start again from zero.
         true
     }
 
@@ -192,8 +183,6 @@ final class CaptureSession: NSObject, ObservableObject, ARSessionDelegate {
         case .limited: "Tracking is weak. Move slowly"
         }
     }
-
-    // MARK: Photos
 
     private func takePhoto(_ frame: ARFrame) {
         let number = nextNumber
@@ -211,7 +200,6 @@ final class CaptureSession: NSObject, ObservableObject, ARSessionDelegate {
                 photoCount = file.frames.count
                 photos.append(MapPhoto(id: number, pose: pose, preview: preview))
                 coveragePhotos.append(Coverage.Photo(record, pose: pose))
-                // A crash or flat battery then loses at most ten photos.
                 if photoCount % 10 == 0 { save() }
             case .failure(let failure):
                 isRunning = false
@@ -226,7 +214,6 @@ final class CaptureSession: NSObject, ObservableObject, ARSessionDelegate {
         var positions: [SIMD3<Float>] = []
         var pixels: [SIMD2<Int>] = []
         for point in features {
-            // One point for every 4 cm cube keeps the map light.
             let cell = SIMD3<Int32>((point / 0.04).rounded(.down))
             guard !pointCells.contains(cell) else { continue }
             let pixel = frame.camera.projectPoint(point, orientation: .landscapeRight, viewportSize: size)

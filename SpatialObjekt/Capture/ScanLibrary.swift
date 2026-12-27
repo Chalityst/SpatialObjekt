@@ -11,7 +11,6 @@ struct Scan: Identifiable, Hashable {
     var id: URL { folder }
 }
 
-/// The scans in the app's Documents folder, which also shows up in Files and Finder.
 final class ScanLibrary: ObservableObject {
     @Published private(set) var scans: [Scan] = []
     @Published var error: String?
@@ -56,7 +55,6 @@ final class ScanLibrary: ObservableObject {
         )
     }
 
-    /// Zips the scan into the temporary folder. The system's file coordinator does the zipping.
     static func export(_ scan: Scan) async throws -> URL {
         try await Task.detached {
             let target = FileManager.default.temporaryDirectory.appending(path: "\(scan.name).zip")

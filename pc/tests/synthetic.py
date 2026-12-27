@@ -1,5 +1,3 @@
-"""Renders a fake scan of a textured room, in the same format the iPhone app exports."""
-
 import json
 from pathlib import Path
 
@@ -8,8 +6,8 @@ import trimesh
 from PIL import Image
 from scipy.ndimage import map_coordinates, gaussian_filter
 
-ROOM = (4.0, 2.5, 3.0)  # metres
-FLOOR_Y = -1.4  # ARKit's origin is where the phone started, so the floor is below it
+ROOM = (4.0, 2.5, 3.0)
+FLOOR_Y = -1.4
 WIDTH, HEIGHT, FOCAL = 960, 720, 720.0
 
 
@@ -34,11 +32,10 @@ def _look_at(eye, target):
 
 
 def _colour(points, normals, noise):
-    """Texture from each point's position on its surface, so every photo sees the same detail."""
     axis = np.abs(normals).argmax(axis=1)
     side = (normals[np.arange(len(axis)), axis] > 0).astype(int)
     others = np.array([[2, 1], [0, 2], [0, 1]])[axis]
-    uv = np.take_along_axis(points, others, axis=1) * 150 + 700  # 150 texels per metre
+    uv = np.take_along_axis(points, others, axis=1) * 150 + 700
     layer = axis * 2 + side
     out = np.empty((len(points), 3))
     for k in range(6):
@@ -49,7 +46,6 @@ def _colour(points, normals, noise):
 
 
 def write(folder: Path, frames: int = 48, pose_noise: float = 0.01) -> trimesh.Trimesh:
-    """Writes the scan and returns the true room. pose_noise is in metres."""
     rng = np.random.default_rng(1)
     noise = np.zeros((6, 3, 1400, 1400), np.float32)
     for k in range(6):
@@ -71,7 +67,6 @@ def write(folder: Path, frames: int = 48, pose_noise: float = 0.01) -> trimesh.T
         a = 2 * np.pi * i / frames * 2
         height = 0.1 if i < frames / 2 else -0.4
         eye = np.array([1.5 * np.cos(a), height, 1.05 * np.sin(a)])
-        # The first lap looks across the room at the far wall, the second down at the table.
         target = np.array([-1.6 * np.cos(a), -0.3, -1.2 * np.sin(a)]) if i < frames / 2 \
             else np.array([0.3, -1.1, -0.2])
         pose = _look_at(eye, target)
@@ -92,7 +87,7 @@ def write(folder: Path, frames: int = 48, pose_noise: float = 0.01) -> trimesh.T
     floor = np.eye(4)
     floor[1, 3] = FLOOR_Y
     wall = np.array([[0, 1, 0, -ROOM[0] / 2], [1, 0, 0, FLOOR_Y + ROOM[1] / 2],
-                     [0, 0, -1, 0], [0, 0, 0, 1]], float)  # normal points into the room
+                     [0, 0, -1, 0], [0, 0, 0, 1]], float)
     planes = [
         dict(alignment="horizontal", classification="floor", width=ROOM[0], length=ROOM[2],
              transform=floor.flatten(order="F").tolist()),

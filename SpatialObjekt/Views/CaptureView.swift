@@ -63,7 +63,6 @@ struct CaptureView: View {
     }
 }
 
-/// Everything drawn over the camera picture. It takes plain values so tests can draw it too.
 struct CaptureControls: View {
     var mode: CaptureSession.Mode
     var isRunning: Bool

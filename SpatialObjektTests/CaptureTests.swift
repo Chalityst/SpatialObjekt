@@ -10,8 +10,6 @@ final class CaptureTests: XCTestCase {
         return matrix
     }
 
-    // MARK: Auto shutter
-
     func testTakesPhotosBySpacing() {
         var gate = CaptureGate()
         func step(_ pose: simd_float4x4, _ time: Double) -> CaptureGate.Decision {
@@ -28,12 +26,9 @@ final class CaptureTests: XCTestCase {
     func testRefusesBlurredPhotos() {
         var gate = CaptureGate()
         _ = gate.update(pose: pose(), time: 0, exposure: 0.02, focalLength: 1450)
-        // 1 rad/s at 1/50 s smears about 29 pixels.
         XCTAssertEqual(
             gate.update(pose: pose(turn: 0.1), time: 0.1, exposure: 0.02, focalLength: 1450), .tooFast)
     }
-
-    // MARK: Coverage
 
     private func photo(x: Float) -> Coverage.Photo {
         let frame = ScanFile.Frame(
@@ -50,7 +45,6 @@ final class CaptureTests: XCTestCase {
     }
 
     func testPortraitAxes() {
-        // Upright, ARKit's camera X axis points down the phone.
         let upright = simd_float4x4(simd_quatf(angle: -.pi / 2, axis: [0, 0, 1]))
         XCTAssertEqual(simd_distance(upright.portraitUp, [0, 1, 0]), 0, accuracy: 1e-5)
         XCTAssertEqual(simd_distance(upright.portraitRight, [1, 0, 0]), 0, accuracy: 1e-5)
@@ -71,7 +65,6 @@ final class CaptureTests: XCTestCase {
         XCTAssertLessThan(view.projectPoint(SCNVector3(0, 0, -1)).y, 60, "ahead is up")
         XCTAssertGreaterThan(view.projectPoint(SCNVector3(1, 0, 0)).x, 110)
 
-        // The phone moves 1 m to the right. The map glides there instead of jumping.
         map.update(points: [], photos: [], pose: pose(x: 1))
         map.renderer(view, updateAtTime: 100)
         map.renderer(view, updateAtTime: 100.05)
@@ -82,15 +75,12 @@ final class CaptureTests: XCTestCase {
         XCTAssertEqual(map.camera.simdWorldPosition.x, 1, accuracy: 0.01)
     }
 
-    // MARK: File format
-
     func testPlaneOffsetIsFoldedIntoItsTransform() {
         let placed = ScanFile.Plane.placement(anchor: pose(x: 1), center: [0.5, 0, 0], rotation: .pi / 2)
         XCTAssertEqual(placed.position.x, 1.5, accuracy: 1e-5)
         XCTAssertEqual(placed.columns.0.z, -1, accuracy: 1e-5)
     }
 
-    /// The PC tool's tests load the same file, so this fails when the two formats drift apart.
     func testReadsAndWritesTheSharedFormat() throws {
         let url = URL(filePath: #filePath).deletingLastPathComponent()
             .appending(path: "../pc/tests/fixtures/scan.json")
@@ -111,8 +101,6 @@ final class CaptureTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: zip).prefix(2), Data("PK".utf8))
     }
 
-    // MARK: Preview
-
     func testPointsSurviveSaving() {
         let points = [MapPoint(position: [1.5, -2, 0.25], color: [1, 0, 0.2]), MapPoint(position: .zero, color: .one)]
         let read = PointFile.decode(PointFile.encode(points))
@@ -121,7 +109,6 @@ final class CaptureTests: XCTestCase {
         XCTAssertTrue(PointFile.decode(Data("nonsense".utf8)).isEmpty)
     }
 
-    /// A photo that is red on the left and blue on the right, of a wall that sticks out past it.
     func testPaintsSurfacesFromPhotos() throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
         try FileManager.default.createDirectory(
@@ -138,7 +125,6 @@ final class CaptureTests: XCTestCase {
         let frame = ScanFile.Frame(
             file: "1.jpg", width: 400, height: 300, fx: 400, fy: 400, cx: 200, cy: 150, time: 0,
             transform: matrix_identity_float4x4.values)
-        // Standing 2 m ahead with its normal towards the camera. The photo covers 2 m of its 4 m width.
         var wall = simd_float4x4(simd_quatf(angle: .pi / 2, axis: [1, 0, 0]))
         wall.columns.3 = [0, 0, -2, 1]
         let plane = ScanFile.Plane(
@@ -156,7 +142,6 @@ final class CaptureTests: XCTestCase {
         XCTAssertEqual(pixel(0.05)[3], 0, "no photo saw the edge")
     }
 
-    /// Photographs a made-up room with SceneKit's camera and opens it as a finished scan.
     @MainActor
     func testDrawsTheWorldPreview() throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
@@ -175,13 +160,8 @@ final class CaptureTests: XCTestCase {
         try draw("world", NavigationStack { WorldView(scan: scan) }, wait: 12)
     }
 
-    // MARK: Screen
-
-    /// The simulator has no camera, so this draws the controls over a plain background. CI keeps
-    /// the pictures so that layout changes can be looked at.
     @MainActor
     func testDrawsTheCaptureScreen() throws {
-        // A made-up office: orange shelves on two sides, a brown desk, and loose points in between.
         var random = SystemRandomNumberGenerator()
         func number(_ range: ClosedRange<Float>) -> Float { .random(in: range, using: &random) }
         let books: [SIMD3<Float>] = [[0.9, 0.9, 0.88], [0.9, 0.3, 0.12], [0.35, 0.6, 0.75], [0.85, 0.75, 0.3], [0.5, 0.5, 0.5]]
@@ -289,7 +269,6 @@ final class CaptureTests: XCTestCase {
         window.overrideUserInterfaceStyle = .dark
         window.makeKeyAndVisible()
         RunLoop.main.run(until: .now + wait)
-        // Screenshots taken this way leave out SceneKit, so put its picture in its place first.
         for map in Self.sceneViews(in: window) {
             let picture = UIImageView(image: map.snapshot())
             picture.frame = map.bounds
@@ -297,7 +276,6 @@ final class CaptureTests: XCTestCase {
         }
         let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
             window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
-        }
         }
         window.isHidden = true
         let data = try XCTUnwrap(image.pngData())

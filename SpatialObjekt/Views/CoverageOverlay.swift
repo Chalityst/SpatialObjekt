@@ -1,6 +1,5 @@
 import SwiftUI
 
-/// Tints the parts of the picture that still need photos.
 struct CoverageOverlay: View {
     let grid: CoverageGrid
 

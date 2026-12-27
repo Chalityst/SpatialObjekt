@@ -1,5 +1,3 @@
-"""Writes the flat surfaces ARKit found as Roblox parts, in an .rbxmx model file."""
-
 import xml.etree.ElementTree as ET
 from pathlib import Path
 
@@ -7,8 +5,8 @@ import numpy as np
 
 from .scan import Scan
 
-THICKNESS = 0.2  # metres
-MIN_AREA = 0.25  # square metres; smaller planes are mostly noise
+THICKNESS = 0.2
+MIN_AREA = 0.25
 COLOURS = {
     "floor": (163, 162, 165),
     "wall": (242, 243, 243),
@@ -41,7 +39,6 @@ def _cframe(parent, position, rotation):
 
 
 def write(scan: Scan, path: Path, studs_per_metre: float) -> int:
-    """Writes the parts and returns how many there are."""
     planes = [p for p in scan.planes if p.width * p.length >= MIN_AREA]
     origin = scan.origin()
 
@@ -51,7 +48,6 @@ def write(scan: Scan, path: Path, studs_per_metre: float) -> int:
 
     for index, plane in enumerate(planes, start=1):
         rotation = plane.transform[:3, :3]
-        # The scanned surface is the top face, so the part's centre sits half a thickness behind it.
         centre = plane.transform[:3, 3] - rotation[:, 1] * THICKNESS / 2 - origin
 
         part = ET.SubElement(model, "Item", {"class": "Part", "referent": f"RBX{index}"})

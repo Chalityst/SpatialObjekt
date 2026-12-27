@@ -1,7 +1,6 @@
 import ARKit
 import SwiftUI
 
-/// The live camera, with a white wireframe on every flat surface ARKit has found.
 struct CameraView: UIViewRepresentable {
     let session: ARSession
 

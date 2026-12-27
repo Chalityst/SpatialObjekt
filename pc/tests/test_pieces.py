@@ -1,5 +1,3 @@
-"""Fast checks of each step. test_room.py runs the whole tool."""
-
 import json
 import shutil
 import xml.etree.ElementTree as ET
@@ -61,7 +59,6 @@ def test_floor_part_has_its_top_at_zero(captured, tmp_path):
 
 
 def test_camera_axes_become_colmap_axes():
-    """A point ahead, to the right and above in ARKit must be +Z, +X and -Y in COLMAP."""
     pose = poses.camera_from_world(np.eye(4))
     np.testing.assert_allclose(pose * np.array([1.0, 2.0, -3.0]), [1, -2, 3], atol=1e-12)
 
@@ -75,7 +72,6 @@ def test_splits_under_the_limit():
 
 @pytest.mark.parametrize("limit", [512, 128])
 def test_repacked_texture_keeps_its_colours(limit):
-    """Every triangle must show the same colour after packing, even when it has to shrink."""
     ramp = np.linspace(0, 255, 400).astype(np.uint8)
     texture = np.stack(np.broadcast_arrays(ramp[None, :], ramp[:, None], np.uint8(90)), -1)
     rng = np.random.default_rng(0)

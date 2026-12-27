@@ -1,10 +1,6 @@
 import CoreGraphics
 import simd
 
-/// Works out which parts of the screen the photos so far already cover.
-///
-/// The iPhone XS Max has no depth sensor, so distance comes from ARKit's tracked points. That makes
-/// this a guide for the person scanning, not a measurement: it can't see that something is hidden.
 struct Coverage {
     struct Photo {
         var worldToCamera: simd_float4x4
@@ -21,7 +17,6 @@ struct Coverage {
             size = [Float(frame.width), Float(frame.height)]
         }
 
-        /// Where the point lands in the photo, which may be outside it. Nothing if it is behind.
         func project(_ point: SIMD3<Float>) -> SIMD2<Float>? {
             let local = worldToCamera * SIMD4(point, 1)
             let depth = -local.z
@@ -34,7 +29,6 @@ struct Coverage {
         }
     }
 
-    /// Depth needs the same spot in photos from at least two places.
     static func isCovered(_ point: SIMD3<Float>, from eye: SIMD3<Float>, by photos: [Photo]) -> Bool {
         let distance = simd_distance(point, eye)
         let view = (point - eye) / max(distance, 0.001)
@@ -42,7 +36,6 @@ struct Coverage {
         for photo in photos {
             let offset = point - photo.position
             let photoDistance = simd_length(offset)
-            // A photo from much further away, or from a very different side, lacks the detail.
             guard photoDistance < max(distance * 2, 1),
                   simd_dot(offset / max(photoDistance, 0.001), view) > 0.6,
                   photo.sees(point) else { continue }
@@ -52,7 +45,6 @@ struct Coverage {
         return false
     }
 
-    /// Distance to use at a spot on the screen, from the tracked points drawn nearest to it.
     static func depth(at spot: CGPoint, near points: [(spot: CGPoint, depth: Float)], fallback: Float) -> Float {
         var nearest: [(distance: CGFloat, depth: Float)] = []
         for point in points {
@@ -69,7 +61,6 @@ struct Coverage {
     }
 }
 
-/// Which cells of a grid over the screen still need photos, row by row.
 struct CoverageGrid: Equatable {
     static let columns = 12
     static let rows = 24

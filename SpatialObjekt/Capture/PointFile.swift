@@ -1,9 +1,8 @@
 import Foundation
 
-/// Reads and writes the tracked points as `points.ply`, a format most 3D programs open.
 enum PointFile {
     static let name = "points.ply"
-    private static let stride = 15  // three floats and three colour bytes
+    private static let stride = 15
 
     static func encode(_ points: [MapPoint]) -> Data {
         var data = Data("""
@@ -31,7 +30,6 @@ enum PointFile {
         return data
     }
 
-    /// Reads files written by `encode`. Anything else gives no points.
     static func decode(_ data: Data) -> [MapPoint] {
         guard let header = data.range(of: Data("end_header\n".utf8)) else { return [] }
         let bytes = [UInt8](data[header.upperBound...])

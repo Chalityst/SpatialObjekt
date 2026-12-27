@@ -3,18 +3,12 @@ import ImageIO
 import simd
 import UIKit
 
-/// Colours a flat surface from the photos that saw it, for the preview.
-///
-/// Each small tile takes its colours from the photo with the closest, straightest view. It can't
-/// tell when something stood in front of the surface, so furniture ends up painted on walls.
-/// The PC tool, which measures depth, doesn't have that problem.
 final class PlanePainter {
     private struct Photo {
         var frame: ScanFile.Frame
         var view: Coverage.Photo
     }
 
-    /// A photo's pixels, four bytes each.
     private final class Pixels {
         let width: Int
         let height: Int
@@ -53,7 +47,6 @@ final class PlanePainter {
         cache.countLimit = 24
     }
 
-    /// The top row of the picture is the plane's -Z edge. Parts that no photo saw stay clear.
     func paint(_ plane: ScanFile.Plane) -> CGImage? {
         guard let transform = simd_float4x4(values: plane.transform), plane.width > 0, plane.length > 0 else {
             return nil
@@ -70,7 +63,6 @@ final class PlanePainter {
         }
         let normal = simd_normalize(SIMD3(transform.columns.1.x, transform.columns.1.y, transform.columns.1.z))
 
-        // Group the tiles by photo, so that each photo is only opened once.
         var tiles: [Int: [(x: Int, y: Int)]] = [:]
         for y in stride(from: 0, to: height, by: Self.tile) {
             for x in stride(from: 0, to: width, by: Self.tile) {
@@ -109,7 +101,6 @@ final class PlanePainter {
             let offset = photo.view.position - point
             let distance = max(simd_length(offset), 0.1)
             let facing = abs(simd_dot(offset, normal)) / distance
-            // Below about 10 degrees a photo only smears.
             guard facing > 0.17 else { continue }
             let score = facing / distance
             if score > best?.score ?? 0 { best = (index, score) }
@@ -125,7 +116,6 @@ final class PlanePainter {
         return pixels
     }
 
-    /// Opens a photo no larger than needed, which is much faster than decoding all of it.
     static func shrunk(_ url: URL, side: Int) -> CGImage? {
         guard let source = CGImageSourceCreateWithURL(url as CFURL, nil) else { return nil }
         return CGImageSourceCreateThumbnailAtIndex(source, 0, [

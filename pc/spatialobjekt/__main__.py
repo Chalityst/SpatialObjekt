@@ -7,7 +7,7 @@ from pathlib import Path
 from . import blockout, scan
 from .scan import ScanError
 
-STUDS_PER_METRE = 1 / 0.28  # Roblox's own convention: one stud is 0.28 m
+STUDS_PER_METRE = 1 / 0.28
 STUDIO_SETUP = Path(__file__).with_name("studio_setup.luau")
 
 
@@ -51,7 +51,6 @@ def main() -> int:
         results.append(f"{parts_path}  ({count} parts)")
 
         if options.command == "build":
-            # Imported late so that blockout works without the reconstruction tools.
             from . import poses, reconstruct, roblox
             reconstruct.check_tools()
             print("Refining camera positions...")

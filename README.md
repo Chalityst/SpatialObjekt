@@ -20,7 +20,8 @@ You need a Mac with Xcode 16 or later. Intel machines stop at macOS 26 and Xcode
 
 1. Open `SpatialObjekt.xcodeproj`.
 2. Select the SpatialObjekt target, open Signing & Capabilities and pick your team. A free Apple ID
-   works; the app then has to be installed again every 7 days.
+   works; the app then has to be installed again every 7 days. To keep your team out of git, put
+   `DEVELOPMENT_TEAM = <your team id>` in a file called `Signing.local.xcconfig` instead.
 3. If Xcode says the bundle identifier is taken, change `com.chalityst.SpatialObjekt` to your own.
 4. Plug in the iPhone, choose it at the top of the window and press Run. The simulator has no camera.
 
@@ -32,7 +33,9 @@ You need a Mac with Xcode 16 or later. Intel machines stop at macOS 26 and Xcode
   room. Turning on the spot gives no depth.
 - Blank walls, glass, mirrors and moving people don't scan well.
 
-The arrow finishes the scan. Share it as a `.zip` from the list, or copy it with the Files app.
+The arrow finishes the scan and opens a 3D preview to turn and zoom. It shows flat surfaces coloured
+from your photos, the tracked points and where each photo was taken; the full mesh comes from the PC
+tool. Share it as a `.zip` from the list, or copy it with the Files app.
 
 ## Make the Roblox files
 

@@ -62,7 +62,6 @@ struct LibraryView: View {
         capture = CaptureSession(folder: new.folder, name: new.name)
     }
 
-    /// Opens the scan that was just saved. After a discarded one there is nothing to open.
     private func showResult() {
         library.reload()
         if let new = library.scans.first(where: { $0.folder.lastPathComponent == newFolder?.lastPathComponent }) {
@@ -146,7 +145,6 @@ struct ShareSheet: UIViewControllerRepresentable {
 }
 
 extension Binding where Value == Bool {
-    /// True while the optional holds a value. Setting it to false clears the optional.
     static func isPresent<T>(_ value: Binding<T?>) -> Binding<Bool> {
         Binding { value.wrappedValue != nil } set: { if !$0 { value.wrappedValue = nil } }
     }
