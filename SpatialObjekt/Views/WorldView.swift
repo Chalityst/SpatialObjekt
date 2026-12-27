@@ -168,7 +168,7 @@ final class WorldScene: ObservableObject {
         let (x, y, z) = (range(0), range(1), range(2))
         middle = [(x.low + x.high) / 2, (y.low + y.high) / 2, (z.low + z.high) / 2]
         let radius = max(0.5, simd_length(SIMD3(x.high - x.low, y.high - y.low, z.high - z.low)) / 2)
-        camera.simdPosition = middle + simd_normalize(SIMD3(0.55, 0.75, 0.8)) * radius * 3
+        camera.simdPosition = middle + simd_normalize(SIMD3(0.55, 0.75, 0.8)) * radius * 3.7
         camera.simdLook(at: middle)
     }
 

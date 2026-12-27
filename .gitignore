@@ -9,3 +9,5 @@ __pycache__/
 *.ipa
 /pc/out/
 Signing.local.xcconfig
+xcuserdata/
+project.xcworkspace/

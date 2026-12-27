@@ -63,15 +63,22 @@ final class PlanePainter {
         }
         let normal = simd_normalize(SIMD3(transform.columns.1.x, transform.columns.1.y, transform.columns.1.z))
 
-        var tiles: [Int: [(x: Int, y: Int)]] = [:]
+        var tiles: [Int: [(x: Int, y: Int, rank: UInt8)]] = [:]
         for y in stride(from: 0, to: height, by: Self.tile) {
             for x in stride(from: 0, to: width, by: Self.tile) {
-                let middle = world(min(width - 1, x + Self.tile / 2), min(height - 1, y + Self.tile / 2))
-                if let best = bestPhoto(for: middle, normal: normal) { tiles[best, default: []].append((x, y)) }
+                let right = min(width, x + Self.tile) - 1, bottom = min(height, y + Self.tile) - 1
+                let spots = [
+                    world((x + right) / 2, (y + bottom) / 2),
+                    world(x, y), world(right, y), world(x, bottom), world(right, bottom),
+                ]
+                for (rank, photo) in bestPhotos(for: spots, normal: normal).enumerated() {
+                    tiles[photo, default: []].append((x, y, UInt8(rank)))
+                }
             }
         }
 
         var output = [UInt8](repeating: 0, count: width * height * 4)
+        var ranks = [UInt8](repeating: .max, count: width * height)
         for (index, corners) in tiles {
             let photo = photos[index]
             guard let pixels = pixels(of: photo.frame) else { continue }
@@ -79,13 +86,15 @@ final class PlanePainter {
             for corner in corners {
                 for y in corner.y..<min(height, corner.y + Self.tile) {
                     for x in corner.x..<min(width, corner.x + Self.tile) {
-                        guard let spot = photo.view.project(world(x, y)) else { continue }
+                        guard corner.rank < ranks[y * width + x],
+                              let spot = photo.view.project(world(x, y)) else { continue }
                         let column = Int(spot.x * shrink.x), row = Int(spot.y * shrink.y)
                         guard column >= 0, row >= 0, column < pixels.width, row < pixels.height else { continue }
                         let from = (row * pixels.width + column) * 4
                         let to = (y * width + x) * 4
                         for channel in 0..<3 { output[to + channel] = pixels.bytes[from + channel] }
                         output[to + 3] = 255
+                        ranks[y * width + x] = corner.rank
                     }
                 }
             }
@@ -95,17 +104,18 @@ final class PlanePainter {
         }
     }
 
-    private func bestPhoto(for point: SIMD3<Float>, normal: SIMD3<Float>) -> Int? {
-        var best: (index: Int, score: Float)?
-        for (index, photo) in photos.enumerated() where photo.view.sees(point) {
-            let offset = photo.view.position - point
+    private func bestPhotos(for spots: [SIMD3<Float>], normal: SIMD3<Float>) -> [Int] {
+        var found: [(index: Int, score: Float)] = []
+        for (index, photo) in photos.enumerated() {
+            let offset = photo.view.position - spots[0]
             let distance = max(simd_length(offset), 0.1)
             let facing = abs(simd_dot(offset, normal)) / distance
             guard facing > 0.17 else { continue }
-            let score = facing / distance
-            if score > best?.score ?? 0 { best = (index, score) }
+            let seen = spots.filter(photo.view.sees).count
+            guard seen > 0 else { continue }
+            found.append((index, facing / distance + (seen == spots.count ? 100 : 0)))
         }
-        return best?.index
+        return found.sorted { $0.score > $1.score }.prefix(6).map(\.index)
     }
 
     private func pixels(of frame: ScanFile.Frame) -> Pixels? {
