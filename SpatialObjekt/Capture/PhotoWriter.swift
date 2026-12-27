@@ -32,6 +32,13 @@ final class PhotoWriter {
         }
     }
 
+    func perform(_ work: @escaping () throws -> Void, completion: @escaping (Result<Void, Error>) -> Void) {
+        queue.async {
+            let result = Result(catching: work)
+            DispatchQueue.main.async { completion(result) }
+        }
+    }
+
     func whenIdle(_ body: @escaping () -> Void) {
         queue.async { DispatchQueue.main.async(execute: body) }
     }

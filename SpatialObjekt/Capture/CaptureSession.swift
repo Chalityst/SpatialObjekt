@@ -28,7 +28,7 @@ final class CaptureSession: NSObject, ObservableObject, ARSessionDelegate {
     @Published private(set) var hint: String? = "Starting camera"
     @Published private(set) var photoCount = 0
     @Published private(set) var photos: [MapPhoto] = []
-    @Published private(set) var points: [MapPoint] = []
+    @Published private(set) var cloud = PointCloud()
     @Published private(set) var pose = matrix_identity_float4x4
     @Published private(set) var coverage = CoverageGrid()
     @Published var error: String?
@@ -40,7 +40,8 @@ final class CaptureSession: NSObject, ObservableObject, ARSessionDelegate {
     private var gate = CaptureGate()
     private let writer = PhotoWriter()
     private var coveragePhotos: [Coverage.Photo] = []
-    private var pointCells: Set<SIMD3<Int32>> = []
+    private let coverageQueue = DispatchQueue(label: "Coverage", qos: .utility)
+    private var isUpdatingCoverage = false
     private var lastRefresh: TimeInterval = 0
     private var manualRequested = false
     private var nextNumber = 1
@@ -94,8 +95,7 @@ final class CaptureSession: NSObject, ObservableObject, ARSessionDelegate {
         let anchors = session.currentFrame?.anchors ?? []
         file.planes = anchors.compactMap { $0 as? ARPlaneAnchor }.map(ScanFile.Plane.init)
         stop()
-        writer.whenIdle { [self] in
-            save()
+        save { [self] in
             if error == nil { completion() }
         }
     }
@@ -113,13 +113,19 @@ final class CaptureSession: NSObject, ObservableObject, ARSessionDelegate {
         UIApplication.shared.isIdleTimerDisabled = false
     }
 
-    private func save() {
-        do {
-            file.frames.sort { $0.file < $1.file }
-            try JSONEncoder().encode(file).write(to: folder.appending(path: "scan.json"), options: .atomic)
-            try PointFile.encode(points).write(to: folder.appending(path: PointFile.name), options: .atomic)
-        } catch {
-            self.error = "Can't save the scan. \(error.localizedDescription)"
+    private func save(completion: @escaping () -> Void = {}) {
+        writer.whenIdle { [self] in
+            writer.perform { [file, folder, points = cloud.points] in
+                var file = file
+                file.frames.sort { $0.file < $1.file }
+                try JSONEncoder().encode(file).write(to: folder.appending(path: "scan.json"), options: .atomic)
+                try PointFile.encode(points).write(to: folder.appending(path: PointFile.name), options: .atomic)
+            } completion: { [self] result in
+                if case .failure(let failure) = result {
+                    error = "Can't save the scan. \(failure.localizedDescription)"
+                }
+                completion()
+            }
         }
     }
 
@@ -200,7 +206,7 @@ final class CaptureSession: NSObject, ObservableObject, ARSessionDelegate {
                 photoCount = file.frames.count
                 photos.append(MapPhoto(id: number, pose: pose, preview: preview))
                 coveragePhotos.append(Coverage.Photo(record, pose: pose))
-                if photoCount % 10 == 0 { save() }
+                if photoCount % 20 == 0 { save() }
             case .failure(let failure):
                 isRunning = false
                 error = "Can't save the photo. \(failure.localizedDescription)"
@@ -209,29 +215,45 @@ final class CaptureSession: NSObject, ObservableObject, ARSessionDelegate {
     }
 
     private func addPoints(_ frame: ARFrame) {
-        guard let features = frame.rawFeaturePoints?.points, points.count < 8000 else { return }
-        let size = frame.camera.imageResolution
-        var positions: [SIMD3<Float>] = []
-        var pixels: [SIMD2<Int>] = []
-        for point in features {
-            let cell = SIMD3<Int32>((point / 0.04).rounded(.down))
-            guard !pointCells.contains(cell) else { continue }
-            let pixel = frame.camera.projectPoint(point, orientation: .landscapeRight, viewportSize: size)
-            guard pixel.x >= 0, pixel.y >= 0, pixel.x < size.width, pixel.y < size.height else { continue }
-            pointCells.insert(cell)
-            positions.append(point)
-            pixels.append([Int(pixel.x), Int(pixel.y)])
+        guard let features = frame.rawFeaturePoints?.points else { return }
+        let camera = frame.camera
+        let eye = camera.transform.position
+        let size = camera.imageResolution
+        func pixel(of point: SIMD3<Float>) -> SIMD2<Int>? {
+            let spot = camera.projectPoint(point, orientation: .landscapeRight, viewportSize: size)
+            guard spot.x >= 0, spot.y >= 0, spot.x < size.width, spot.y < size.height else { return nil }
+            return [Int(spot.x), Int(spot.y)]
         }
-        let colors = PhotoWriter.colors(at: pixels, in: frame.capturedImage)
-        points += zip(positions, colors).map { MapPoint(position: $0, color: $1) }
+        let seen = features.filter {
+            simd_distance($0, eye) < PointCloud.farthest && pixel(of: $0) != nil
+        }
+        let new = cloud.newPoints(in: seen)
+        guard !new.isEmpty else { return }
+        let colors = PhotoWriter.colors(at: new.compactMap(pixel), in: frame.capturedImage)
+        cloud.add(zip(new, colors).map { MapPoint(position: $0, color: $1) })
     }
 
     private func updateCoverage(_ frame: ARFrame) {
-        guard viewSize.width > 0, !coveragePhotos.isEmpty else { return }
+        guard viewSize.width > 0, !coveragePhotos.isEmpty, !isUpdatingCoverage else { return }
+        isUpdatingCoverage = true
         let camera = frame.camera
+        let features = frame.rawFeaturePoints?.points ?? []
+        coverageQueue.async { [weak self, coveragePhotos, viewSize] in
+            let grid = Self.coverage(camera, features, by: coveragePhotos, viewSize: viewSize)
+            DispatchQueue.main.async {
+                guard let self else { return }
+                self.isUpdatingCoverage = false
+                if grid != self.coverage { self.coverage = grid }
+            }
+        }
+    }
+
+    private static func coverage(
+        _ camera: ARCamera, _ features: [SIMD3<Float>], by photos: [Coverage.Photo], viewSize: CGSize
+    ) -> CoverageGrid {
         let eye = camera.transform.position
         let forward = camera.transform.forward
-        let visible = (frame.rawFeaturePoints?.points ?? []).compactMap { point -> (spot: CGPoint, depth: Float)? in
+        let visible = features.compactMap { point -> (spot: CGPoint, depth: Float)? in
             let depth = simd_dot(point - eye, forward)
             guard depth > 0.1 else { return nil }
             return (camera.projectPoint(point, orientation: .portrait, viewportSize: viewSize), depth)
@@ -253,9 +275,9 @@ final class CaptureSession: NSObject, ObservableObject, ARSessionDelegate {
                     + right * Float(x * 2 - 1) / projection[0][0]
                     + up * Float(1 - y * 2) / projection[1][1]
                 grid.covered[row * CoverageGrid.columns + column] = Coverage.isCovered(
-                    eye + ray * depth, from: eye, by: coveragePhotos)
+                    eye + ray * depth, from: eye, by: photos)
             }
         }
-        if grid != coverage { coverage = grid }
+        return grid
     }
 }

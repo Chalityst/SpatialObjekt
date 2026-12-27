@@ -44,7 +44,7 @@ final class PlanePainter {
         photos = frames.compactMap { frame in
             simd_float4x4(values: frame.transform).map { Photo(frame: frame, view: Coverage.Photo(frame, pose: $0)) }
         }
-        cache.countLimit = 24
+        cache.countLimit = 100
     }
 
     func paint(_ plane: ScanFile.Plane) -> CGImage? {
@@ -79,9 +79,18 @@ final class PlanePainter {
 
         var output = [UInt8](repeating: 0, count: width * height * 4)
         var ranks = [UInt8](repeating: .max, count: width * height)
-        for (index, corners) in tiles {
+        let order = tiles.sorted { a, b in
+            a.value.lazy.filter { $0.rank == 0 }.count > b.value.lazy.filter { $0.rank == 0 }.count
+        }
+        for (index, corners) in order {
             let photo = photos[index]
-            guard let pixels = pixels(of: photo.frame) else { continue }
+            let isNeeded = corners.contains { corner in
+                (corner.y..<min(height, corner.y + Self.tile)).contains { y in
+                    ranks[(y * width + corner.x)..<(y * width + min(width, corner.x + Self.tile))]
+                        .contains { $0 > corner.rank }
+                }
+            }
+            guard isNeeded, let pixels = pixels(of: photo.frame) else { continue }
             let shrink = SIMD2(Float(pixels.width), Float(pixels.height)) / photo.view.size
             for corner in corners {
                 for y in corner.y..<min(height, corner.y + Self.tile) {
@@ -120,7 +129,7 @@ final class PlanePainter {
 
     private func pixels(of frame: ScanFile.Frame) -> Pixels? {
         if let cached = cache.object(forKey: frame.file as NSString) { return cached }
-        guard let image = Self.shrunk(folder.appending(path: "images/\(frame.file)"), side: 960),
+        guard let image = Self.shrunk(folder.appending(path: "images/\(frame.file)"), side: 480),
               let pixels = Pixels(image) else { return nil }
         cache.setObject(pixels, forKey: frame.file as NSString)
         return pixels

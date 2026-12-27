@@ -102,19 +102,29 @@ final class WorldScene: ObservableObject {
     @Published private(set) var middle = SIMD3<Float>.zero
     @Published var showsSurfaces = true { didSet { surfaces.isHidden = !showsSurfaces } }
     @Published var showsPoints = true { didSet { points.isHidden = !showsPoints } }
-    @Published var showsPhotos = true { didSet { photos.isHidden = !showsPhotos } }
+    @Published var showsPhotos = false {
+        didSet {
+            photos.isHidden = !showsPhotos
+            if showsPhotos { loadPhotos() }
+        }
+    }
 
     let surfaces = SCNNode()
     let points = SCNNode()
     let photos = SCNNode()
     private let folder: URL
     private var hasLoaded = false
+    private var frames: [ScanFile.Frame] = []
+    private var photoLoading: Task<Void, Never>?
+    private static let mostPhotos = 150
+    private static let mostSurfaces = 60
 
     init(folder: URL) {
         self.folder = folder
         camera.camera = SCNCamera()
         camera.camera?.zNear = 0.05
         camera.camera?.zFar = 200
+        photos.isHidden = true
         for node in [camera, surfaces, points, photos] { scene.rootNode.addChildNode(node) }
     }
 
@@ -127,35 +137,67 @@ final class WorldScene: ObservableObject {
             let file = (try? Data(contentsOf: folder.appending(path: "scan.json")))
                 .flatMap { try? JSONDecoder().decode(ScanFile.self, from: $0) }
             let points = (try? Data(contentsOf: folder.appending(path: PointFile.name))).map(PointFile.decode)
-            return (file, points ?? [])
+            let clean = PointCloud.off(file?.planes ?? [], PointCloud.withoutStrays(points ?? []))
+            return (file, clean)
         }.value
         guard let file else { return }
 
         if !tracked.isEmpty { points.addChildNode(ScanMapScene.stars(tracked[...])) }
-        let poses = file.frames.map { simd_float4x4(values: $0.transform) }
-        aim(at: tracked.map(\.position) + poses.compactMap { $0?.position })
+        frames = file.frames
+        if showsPhotos { loadPhotos() }
+        let planes = file.planes.filter { $0.width * $0.length > 0.05 }
+            .sorted { $0.width * $0.length > $1.width * $1.length }
+            .prefix(Self.mostSurfaces)
+        aim(at: tracked.map(\.position)
+            + frames.compactMap { simd_float4x4(values: $0.transform)?.position }
+            + planes.flatMap(Self.corners(of:)))
 
-        let painter = PlanePainter(folder: folder, frames: file.frames)
-        for plane in file.planes.sorted(by: { $0.width * $0.length > $1.width * $1.length })
-        where plane.width * plane.length > 0.05 {
-            if Task.isCancelled { return stopEarly() }
-            let picture = await Task.detached(priority: .userInitiated) { painter.paint(plane) }.value
-            if let picture, let node = Self.surface(plane, picture) { surfaces.addChildNode(node) }
+        let painter = PlanePainter(folder: folder, frames: frames)
+        await withTaskGroup(of: (ScanFile.Plane, CGImage?).self) { group in
+            var waiting = planes.makeIterator()
+            func startNext() {
+                guard !Task.isCancelled, let plane = waiting.next() else { return }
+                group.addTask(priority: .userInitiated) { (plane, painter.paint(plane)) }
+            }
+            for _ in 0..<3 { startNext() }
+            for await (plane, picture) in group {
+                if let picture, let node = Self.surface(plane, picture) { surfaces.addChildNode(node) }
+                startNext()
+            }
         }
-        for (frame, pose) in zip(file.frames, poses) {
-            if Task.isCancelled { return stopEarly() }
-            guard let pose else { continue }
-            let url = folder.appending(path: "images/\(frame.file)")
-            let small = await Task.detached(priority: .userInitiated) { PlanePainter.shrunk(url, side: 160) }.value
-            guard let small else { continue }
-            let upright = UIImage(cgImage: small, scale: 1, orientation: .right)
-            photos.addChildNode(Self.photo(upright, pose))
+        if Task.isCancelled { startOver() }
+    }
+
+    func loadPhotos() {
+        guard photoLoading == nil, !frames.isEmpty else { return }
+        let step = max(1, Int((Double(frames.count) / Double(Self.mostPhotos)).rounded(.up)))
+        let chosen = stride(from: 0, to: frames.count, by: step).map { frames[$0] }
+        photoLoading = Task { [weak self, folder] in
+            for frame in chosen {
+                guard let pose = simd_float4x4(values: frame.transform) else { continue }
+                let url = folder.appending(path: "images/\(frame.file)")
+                let small = await Task.detached { PlanePainter.shrunk(url, side: 160) }.value
+                guard let self, !Task.isCancelled else { return }
+                guard let small else { continue }
+                let upright = UIImage(cgImage: small, scale: 1, orientation: .right)
+                self.photos.addChildNode(Self.photo(upright, pose))
+            }
         }
     }
 
-    private func stopEarly() {
+    private func startOver() {
+        photoLoading?.cancel()
+        photoLoading = nil
         for group in [surfaces, points, photos] { group.childNodes.forEach { $0.removeFromParentNode() } }
         hasLoaded = false
+    }
+
+    private static func corners(of plane: ScanFile.Plane) -> [SIMD3<Float>] {
+        guard let transform = simd_float4x4(values: plane.transform) else { return [] }
+        return [(-1, -1), (-1, 1), (1, -1), (1, 1)].map { (x: Float, z: Float) in
+            let corner = transform * SIMD4(x * plane.width / 2, 0, z * plane.length / 2, 1)
+            return SIMD3(corner.x, corner.y, corner.z)
+        }
     }
 
     private func aim(at positions: [SIMD3<Float>]) {

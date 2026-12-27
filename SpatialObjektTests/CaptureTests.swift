@@ -154,10 +154,68 @@ final class CaptureTests: XCTestCase {
         Task { await world.load(); loaded.fulfill() }
         wait(for: [loaded], timeout: 60)
         XCTAssertEqual(world.surfaces.childNodes.count, 4)
-        XCTAssertEqual(world.photos.childNodes.count, 32)
         XCTAssertFalse(world.isLoading)
+        XCTAssertTrue(world.photos.childNodes.isEmpty, "photos only load when asked for")
 
         try draw("world", NavigationStack { WorldView(scan: scan) }, wait: 12)
+    }
+
+    func testPointsNeedThreePhotos() {
+        var cloud = PointCloud()
+        let spot = SIMD3<Float>(1.02, 0.02, -2.02)
+        XCTAssertTrue(cloud.newPoints(in: [spot]).isEmpty)
+        XCTAssertTrue(cloud.newPoints(in: [spot, spot]).isEmpty, "one photo counts once")
+        XCTAssertEqual(cloud.newPoints(in: [spot]), [spot])
+        XCTAssertTrue(cloud.newPoints(in: [spot]).isEmpty, "already there")
+    }
+
+    func testRemovesStraysAndPointsOnSurfaces() {
+        func point(_ x: Float, _ y: Float) -> MapPoint { MapPoint(position: [x, y, 0], color: .one) }
+        let group = (0..<6).map { point(Float($0) * 0.02, 1) }
+        XCTAssertEqual(PointCloud.withoutStrays(group + [point(3, 1)]).count, 6)
+        let floor = ScanFile.Plane(
+            alignment: "horizontal", classification: "floor", width: 2, length: 2,
+            transform: matrix_identity_float4x4.values)
+        let left = PointCloud.off([floor], [point(0, 0.03), point(0, 0.3), point(1.5, 0)])
+        XCTAssertEqual(left.map(\.position), [[0, 0.3, 0], [1.5, 0, 0]])
+    }
+
+    @MainActor
+    func testStaysFastWith500Photos() throws {
+        let clock = ContinuousClock()
+        let map = ScanMapScene()
+        let picture = UIGraphicsImageRenderer(size: CGSize(width: 120, height: 160)).image { _ in }
+        var points: [MapPoint] = []
+        var photos: [MapPhoto] = []
+        var slowest = Duration.zero
+        for i in 0..<500 {
+            photos.append(MapPhoto(id: i, pose: pose(x: Float(i) * 0.05), preview: picture))
+            points += (0..<40).map { MapPoint(position: [Float(i), Float($0), 0], color: .one) }
+            slowest = max(slowest, clock.measure { map.update(points: points, photos: photos, pose: photos[i].pose) })
+        }
+        XCTAssertEqual(map.photoNodes.filter { !$0.isHidden }.count, 100)
+        XCTAssertLessThan(map.scene.rootNode.childNodes.count - 500, 25)
+        XCTAssertFalse(map.photoNodes[499].isHidden)
+        XCTAssertTrue(map.photoNodes[0].isHidden)
+
+        let seen = (0..<500).map { photo(x: Float($0) * 0.05) }
+        let coverage = clock.measure {
+            for i in 0..<288 { _ = Coverage.isCovered([0, Float(i), 9], from: .zero, by: seen) }
+        }
+
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        _ = try SampleRoom.photograph(into: folder, copies: 16)
+        let world = WorldScene(folder: folder)
+        let loaded = expectation(description: "loaded")
+        let start = clock.now
+        Task { await world.load(); loaded.fulfill() }
+        wait(for: [loaded], timeout: 60)
+        print("SPEED mini map \(slowest), coverage \(coverage), preview of 512 photos \(clock.now - start)")
+        XCTAssertEqual(world.surfaces.childNodes.count, 4)
+
+        world.showsPhotos = true
+        let shown = expectation(for: NSPredicate { _, _ in world.photos.childNodes.count == 128 }, evaluatedWith: nil)
+        wait(for: [shown], timeout: 60)
     }
 
     @MainActor

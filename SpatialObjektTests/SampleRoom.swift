@@ -11,7 +11,7 @@ enum SampleRoom {
         var picture: UIImage
     }
 
-    static func photograph(into folder: URL) throws -> Int {
+    static func photograph(into folder: URL, copies: Int = 1) throws -> Int {
         try FileManager.default.createDirectory(
             at: folder.appending(path: "images"), withIntermediateDirectories: true)
         let surfaces = surfaces()
@@ -25,8 +25,8 @@ enum SampleRoom {
             node.simdTransform = surface.transform * simd_float4x4(simd_quatf(angle: -.pi / 2, axis: [1, 0, 0]))
             scene.rootNode.addChildNode(node)
         }
-        let size = CGSize(width: 640, height: 480)
-        let focal: Float = 480
+        let size = CGSize(width: 1920, height: 1440)
+        let focal: Float = 1440
         let camera = SCNNode()
         camera.camera = SCNCamera()
         camera.camera?.zNear = 0.05
@@ -49,8 +49,18 @@ enum SampleRoom {
             let photo = renderer.snapshot(atTime: 0, with: size, antialiasingMode: .multisampling4X)
             try photo.jpegData(compressionQuality: 0.9)?.write(to: folder.appending(path: "images/\(name)"))
             file.frames.append(ScanFile.Frame(
-                file: name, width: 640, height: 480, fx: focal, fy: focal, cx: 320, cy: 240,
+                file: name, width: 1920, height: 1440, fx: focal, fy: focal, cx: 960, cy: 720,
                 time: Double(i), transform: camera.simdWorldTransform.values))
+        }
+        let originals = file.frames
+        for copy in 1..<max(copies, 2) where copies > 1 {
+            for var frame in originals {
+                let name = "\(copy)-\(frame.file)"
+                try FileManager.default.linkItem(
+                    at: folder.appending(path: "images/\(frame.file)"), to: folder.appending(path: "images/\(name)"))
+                frame.file = name
+                file.frames.append(frame)
+            }
         }
         file.planes = surfaces.map {
             ScanFile.Plane(
@@ -66,6 +76,15 @@ enum SampleRoom {
                     .random(in: -0.5...0.5) * surface.size.y, 1)
                 points.append(MapPoint(position: [spot.x, spot.y, spot.z], color: .random(in: 0.4...1)))
             }
+        }
+        for _ in 0..<600 {
+            let direction = simd_normalize(SIMD3<Float>.random(in: -1...1))
+            points.append(MapPoint(
+                position: [1.2, -0.95, 0.4] + direction * [0.28, 0.4, 0.28],
+                color: [0.2, .random(in: 0.5...0.8), 0.3]))
+        }
+        for _ in 0..<80 {
+            points.append(MapPoint(position: .random(in: -4...4), color: .one))
         }
         try JSONEncoder().encode(file).write(to: folder.appending(path: "scan.json"))
         try PointFile.encode(points).write(to: folder.appending(path: PointFile.name))

@@ -1,4 +1,5 @@
 import ARKit
+import Combine
 import SwiftUI
 
 struct CameraView: UIViewRepresentable {
@@ -9,6 +10,7 @@ struct CameraView: UIViewRepresentable {
         view.session = session
         view.delegate = context.coordinator
         view.rendersContinuously = true
+        context.coordinator.slowDownWhenHot(view)
         return view
     }
 
@@ -17,6 +19,19 @@ struct CameraView: UIViewRepresentable {
     func makeCoordinator() -> Coordinator { Coordinator() }
 
     final class Coordinator: NSObject, ARSCNViewDelegate {
+        private var heat: AnyCancellable?
+
+        func slowDownWhenHot(_ view: ARSCNView) {
+            heat = NotificationCenter.default.publisher(for: ProcessInfo.thermalStateDidChangeNotification)
+                .map { _ in }
+                .prepend(())
+                .receive(on: DispatchQueue.main)
+                .sink { [weak view] in
+                    let state = ProcessInfo.processInfo.thermalState
+                    view?.preferredFramesPerSecond = state == .serious || state == .critical ? 30 : 60
+                }
+        }
+
         func renderer(_ renderer: SCNSceneRenderer, didAdd node: SCNNode, for anchor: ARAnchor) {
             guard let plane = anchor as? ARPlaneAnchor, let device = renderer.device,
                   let geometry = ARSCNPlaneGeometry(device: device) else { return }
