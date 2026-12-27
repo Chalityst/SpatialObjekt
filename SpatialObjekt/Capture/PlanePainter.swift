@@ -9,6 +9,19 @@ final class PlanePainter {
         var view: Coverage.Photo
     }
 
+    private struct Blocker {
+        var toPlane: simd_float4x4
+        var half: SIMD2<Float>
+
+        func hides(_ point: SIMD3<Float>, from eye: SIMD3<Float>) -> Bool {
+            let a = toPlane * SIMD4(eye, 1)
+            let b = toPlane * SIMD4(point, 1)
+            guard a.y * b.y < 0, abs(b.y) > 0.05 else { return false }
+            let hit = a + (b - a) * (a.y / (a.y - b.y))
+            return abs(hit.x) < half.x && abs(hit.z) < half.y
+        }
+    }
+
     private final class Pixels {
         let width: Int
         let height: Int
@@ -37,10 +50,16 @@ final class PlanePainter {
 
     private let folder: URL
     private let photos: [Photo]
+    private let furniture: [Blocker]
     private let cache = NSCache<NSString, Pixels>()
 
-    init(folder: URL, frames: [ScanFile.Frame]) {
+    init(folder: URL, frames: [ScanFile.Frame], planes: [ScanFile.Plane]) {
         self.folder = folder
+        furniture = planes.compactMap { plane in
+            guard plane.alignment == "horizontal", !["floor", "ceiling"].contains(plane.classification),
+                  let transform = simd_float4x4(values: plane.transform) else { return nil }
+            return Blocker(toPlane: transform.inverse, half: [plane.width / 2, plane.length / 2])
+        }
         photos = frames.compactMap { frame in
             simd_float4x4(values: frame.transform).map { Photo(frame: frame, view: Coverage.Photo(frame, pose: $0)) }
         }
@@ -121,7 +140,9 @@ final class PlanePainter {
             let facing = abs(simd_dot(offset, normal)) / distance
             guard facing > 0.17 else { continue }
             let seen = spots.filter(photo.view.sees).count
-            guard seen > 0 else { continue }
+            guard seen > 0, !furniture.contains(where: { blocker in
+                spots.contains { blocker.hides($0, from: photo.view.position) }
+            }) else { continue }
             found.append((index, facing / distance + (seen == spots.count ? 100 : 0)))
         }
         return found.sorted { $0.score > $1.score }.prefix(6).map(\.index)

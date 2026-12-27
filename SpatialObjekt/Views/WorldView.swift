@@ -40,6 +40,8 @@ struct WorldView: View {
             }
             .navigationTitle("\(scan.photoCount) photos")
             .navigationBarTitleDisplayMode(.inline)
+            .toolbarBackground(.black.opacity(0.5), for: .navigationBar)
+            .toolbarBackground(.visible, for: .navigationBar)
             .toolbar {
                 if isExporting {
                     ProgressView()
@@ -152,7 +154,7 @@ final class WorldScene: ObservableObject {
             + frames.compactMap { simd_float4x4(values: $0.transform)?.position }
             + planes.flatMap(Self.corners(of:)))
 
-        let painter = PlanePainter(folder: folder, frames: frames)
+        let painter = PlanePainter(folder: folder, frames: frames, planes: file.planes)
         await withTaskGroup(of: (ScanFile.Plane, CGImage?).self) { group in
             var waiting = planes.makeIterator()
             func startNext() {

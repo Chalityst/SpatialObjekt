@@ -130,7 +130,7 @@ final class CaptureTests: XCTestCase {
         let plane = ScanFile.Plane(
             alignment: "vertical", classification: "wall", width: 4, length: 1, transform: wall.values)
 
-        let picture = try XCTUnwrap(PlanePainter(folder: folder, frames: [frame]).paint(plane))
+        let picture = try XCTUnwrap(PlanePainter(folder: folder, frames: [frame], planes: [plane]).paint(plane))
         let bytes = try XCTUnwrap(picture.dataProvider?.data) as Data
         func pixel(_ x: Double) -> [UInt8] {
             let start = picture.height / 2 * picture.bytesPerRow + Int(x * Double(picture.width)) * 4
@@ -140,6 +140,17 @@ final class CaptureTests: XCTestCase {
         XCTAssertLessThan(pixel(0.4)[2], 60)
         XCTAssertGreaterThan(pixel(0.6)[2], 200, "right is blue")
         XCTAssertEqual(pixel(0.05)[3], 0, "no photo saw the edge")
+
+        var tableTop = wall
+        tableTop.columns.3 = [0.5, 0, -1, 1]
+        let table = ScanFile.Plane(
+            alignment: "horizontal", classification: "table", width: 1, length: 1, transform: tableTop.values)
+        let behind = try XCTUnwrap(
+            PlanePainter(folder: folder, frames: [frame], planes: [plane, table]).paint(plane))
+        let left = try XCTUnwrap(behind.dataProvider?.data) as Data
+        let middle = behind.height / 2 * behind.bytesPerRow
+        XCTAssertEqual(left[middle + Int(0.65 * Double(behind.width)) * 4 + 3], 0, "the table is in the way")
+        XCTAssertEqual(left[middle + Int(0.35 * Double(behind.width)) * 4 + 3], 255)
     }
 
     @MainActor
