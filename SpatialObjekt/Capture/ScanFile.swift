@@ -88,6 +88,13 @@ extension ARPlaneAnchor.Classification {
 }
 
 extension simd_float4x4 {
+    /// Reads what `values` wrote. Gives nothing if the list is damaged.
+    init?(values: [Float]) {
+        guard values.count == 16, values.allSatisfy(\.isFinite) else { return nil }
+        func column(_ i: Int) -> SIMD4<Float> { SIMD4(values[i], values[i + 1], values[i + 2], values[i + 3]) }
+        self.init(column(0), column(4), column(8), column(12))
+    }
+
     var values: [Float] {
         [columns.0, columns.1, columns.2, columns.3].flatMap { [$0.x, $0.y, $0.z, $0.w] }
     }

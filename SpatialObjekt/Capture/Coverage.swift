@@ -21,11 +21,15 @@ struct Coverage {
             size = [Float(frame.width), Float(frame.height)]
         }
 
-        func sees(_ point: SIMD3<Float>) -> Bool {
+        /// Where the point lands in the photo, which may be outside it. Nothing if it is behind.
+        func project(_ point: SIMD3<Float>) -> SIMD2<Float>? {
             let local = worldToCamera * SIMD4(point, 1)
             let depth = -local.z
-            guard depth > 0.1 else { return false }
-            let pixel = SIMD2(local.x, -local.y) / depth * focal + center
+            return depth > 0.1 ? SIMD2(local.x, -local.y) / depth * focal + center : nil
+        }
+
+        func sees(_ point: SIMD3<Float>) -> Bool {
+            guard let pixel = project(point) else { return false }
             return pixel.x >= 0 && pixel.y >= 0 && pixel.x < size.x && pixel.y < size.y
         }
     }

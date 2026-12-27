@@ -129,7 +129,7 @@ final class ScanMapScene: NSObject, SCNSceneRendererDelegate {
         return simd_quatf(angle: atan2(-forward.x, -forward.z), axis: [0, 1, 0])
     }
 
-    private static func stars(_ points: ArraySlice<MapPoint>) -> SCNNode {
+    static func stars(_ points: ArraySlice<MapPoint>) -> SCNNode {
         let positions = SCNGeometrySource(vertices: points.map { SCNVector3($0.position) })
         // SceneKit takes vertex colours as linear light, and the photos' colours are sRGB.
         let colors = points.map { point in
@@ -149,6 +149,15 @@ final class ScanMapScene: NSObject, SCNSceneRendererDelegate {
     }
 
     private static func floating(_ photo: MapPhoto) -> SCNNode {
+        let node = framed(photo.preview, width: 0.24)
+        node.simdPosition = photo.pose.position
+        // Upright photos would be thin slivers from above, so they lean back towards the viewer.
+        node.simdOrientation = heading(of: photo.pose) * simd_quatf(angle: -0.75, axis: [1, 0, 0])
+        return node
+    }
+
+    /// An upright photo with a white edge, standing up and facing +Z.
+    static func framed(_ picture: UIImage, width: CGFloat) -> SCNNode {
         let size = CGSize(width: 96, height: 128)
         let format = UIGraphicsImageRendererFormat()
         format.scale = 1
@@ -156,16 +165,12 @@ final class ScanMapScene: NSObject, SCNSceneRendererDelegate {
         let framed = UIGraphicsImageRenderer(size: size, format: format).image { context in
             UIColor.white.setFill()
             context.fill(CGRect(origin: .zero, size: size))
-            photo.preview.draw(in: CGRect(origin: .zero, size: size).insetBy(dx: 5, dy: 5))
+            picture.draw(in: CGRect(origin: .zero, size: size).insetBy(dx: 5, dy: 5))
         }
-        let plane = SCNPlane(width: 0.24, height: 0.32)
+        let plane = SCNPlane(width: width, height: width * 4 / 3)
         plane.firstMaterial?.lightingModel = .constant
         plane.firstMaterial?.diffuse.contents = framed
         plane.firstMaterial?.isDoubleSided = true
-        let node = SCNNode(geometry: plane)
-        node.simdPosition = photo.pose.position
-        // Upright photos would be thin slivers from above, so they lean back towards the viewer.
-        node.simdOrientation = heading(of: photo.pose) * simd_quatf(angle: -0.75, axis: [1, 0, 0])
-        return node
+        return SCNNode(geometry: plane)
     }
 }

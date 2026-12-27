@@ -122,6 +122,7 @@ final class CaptureSession: NSObject, ObservableObject, ARSessionDelegate {
         do {
             file.frames.sort { $0.file < $1.file }
             try JSONEncoder().encode(file).write(to: folder.appending(path: "scan.json"), options: .atomic)
+            try PointFile.encode(points).write(to: folder.appending(path: PointFile.name), options: .atomic)
         } catch {
             self.error = "Can't save the scan. \(error.localizedDescription)"
         }

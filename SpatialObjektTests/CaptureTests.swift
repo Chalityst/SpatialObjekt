@@ -111,6 +111,70 @@ final class CaptureTests: XCTestCase {
         XCTAssertEqual(try Data(contentsOf: zip).prefix(2), Data("PK".utf8))
     }
 
+    // MARK: Preview
+
+    func testPointsSurviveSaving() {
+        let points = [MapPoint(position: [1.5, -2, 0.25], color: [1, 0, 0.2]), MapPoint(position: .zero, color: .one)]
+        let read = PointFile.decode(PointFile.encode(points))
+        XCTAssertEqual(read.map(\.position), points.map(\.position))
+        XCTAssertEqual(read[0].color.z, 0.2, accuracy: 0.003)
+        XCTAssertTrue(PointFile.decode(Data("nonsense".utf8)).isEmpty)
+    }
+
+    /// A photo that is red on the left and blue on the right, of a wall that sticks out past it.
+    func testPaintsSurfacesFromPhotos() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(
+            at: folder.appending(path: "images"), withIntermediateDirectories: true)
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = 1
+        let photo = UIGraphicsImageRenderer(size: CGSize(width: 400, height: 300), format: format).image { context in
+            UIColor.red.setFill()
+            context.fill(CGRect(x: 0, y: 0, width: 200, height: 300))
+            UIColor.blue.setFill()
+            context.fill(CGRect(x: 200, y: 0, width: 200, height: 300))
+        }
+        try XCTUnwrap(photo.jpegData(compressionQuality: 1)).write(to: folder.appending(path: "images/1.jpg"))
+        let frame = ScanFile.Frame(
+            file: "1.jpg", width: 400, height: 300, fx: 400, fy: 400, cx: 200, cy: 150, time: 0,
+            transform: matrix_identity_float4x4.values)
+        // Standing 2 m ahead with its normal towards the camera. The photo covers 2 m of its 4 m width.
+        var wall = simd_float4x4(simd_quatf(angle: .pi / 2, axis: [1, 0, 0]))
+        wall.columns.3 = [0, 0, -2, 1]
+        let plane = ScanFile.Plane(
+            alignment: "vertical", classification: "wall", width: 4, length: 1, transform: wall.values)
+
+        let picture = try XCTUnwrap(PlanePainter(folder: folder, frames: [frame]).paint(plane))
+        let bytes = try XCTUnwrap(picture.dataProvider?.data) as Data
+        func pixel(_ x: Double) -> [UInt8] {
+            let start = picture.height / 2 * picture.bytesPerRow + Int(x * Double(picture.width)) * 4
+            return Array(bytes[start..<start + 4])
+        }
+        XCTAssertGreaterThan(pixel(0.4)[0], 200, "left is red")
+        XCTAssertLessThan(pixel(0.4)[2], 60)
+        XCTAssertGreaterThan(pixel(0.6)[2], 200, "right is blue")
+        XCTAssertEqual(pixel(0.05)[3], 0, "no photo saw the edge")
+    }
+
+    /// Photographs a made-up room with SceneKit's camera and opens it as a finished scan.
+    @MainActor
+    func testDrawsTheWorldPreview() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        let points = try SampleRoom.photograph(into: folder)
+        let scan = Scan(folder: folder, name: "Room", date: .now, photoCount: 32, surfaceCount: 4, firstPhoto: nil)
+        XCTAssertGreaterThan(points, 1000)
+
+        let world = WorldScene(folder: folder)
+        let loaded = expectation(description: "loaded")
+        Task { await world.load(); loaded.fulfill() }
+        wait(for: [loaded], timeout: 60)
+        XCTAssertEqual(world.surfaces.childNodes.count, 4)
+        XCTAssertEqual(world.photos.childNodes.count, 32)
+        XCTAssertFalse(world.isLoading)
+
+        try draw("world", NavigationStack { WorldView(scan: scan) }, wait: 12)
+    }
+
     // MARK: Screen
 
     /// The simulator has no camera, so this draws the controls over a plain background. CI keeps
@@ -218,21 +282,22 @@ final class CaptureTests: XCTestCase {
     }
 
     @MainActor
-    private func draw(_ name: String, _ screen: some View) throws {
+    private func draw(_ name: String, _ screen: some View, wait: Double = 1) throws {
         let scene = try XCTUnwrap(UIApplication.shared.connectedScenes.first as? UIWindowScene)
         let window = UIWindow(windowScene: scene)
         window.rootViewController = UIHostingController(rootView: screen.preferredColorScheme(.dark))
         window.overrideUserInterfaceStyle = .dark
         window.makeKeyAndVisible()
-        RunLoop.main.run(until: .now + 1)
+        RunLoop.main.run(until: .now + wait)
+        // Screenshots taken this way leave out SceneKit, so put its picture in its place first.
+        for map in Self.sceneViews(in: window) {
+            let picture = UIImageView(image: map.snapshot())
+            picture.frame = map.bounds
+            map.addSubview(picture)
+        }
         let image = UIGraphicsImageRenderer(bounds: window.bounds).image { _ in
             window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
-            // Screenshots taken this way leave out SceneKit, so add the map's own picture.
-            for map in Self.sceneViews(in: window) {
-                let frame = map.convert(map.bounds, to: window)
-                UIBezierPath(roundedRect: frame, cornerRadius: 24).addClip()
-                map.snapshot().draw(in: frame)
-            }
+        }
         }
         window.isHidden = true
         let data = try XCTUnwrap(image.pngData())

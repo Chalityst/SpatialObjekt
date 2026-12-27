@@ -6,9 +6,11 @@ struct LibraryView: View {
     @State private var exported: ExportedFile?
     @State private var exporting: Scan?
     @State private var deleting: Scan?
+    @State private var path: [Scan] = []
+    @State private var newFolder: URL?
 
     var body: some View {
-        NavigationStack {
+        NavigationStack(path: $path) {
             Group {
                 if library.scans.isEmpty {
                     ContentUnavailableView(
@@ -17,7 +19,9 @@ struct LibraryView: View {
                     )
                 } else {
                     List(library.scans) { scan in
-                        ScanRow(scan: scan, isExporting: exporting == scan) { export(scan) }
+                        NavigationLink(value: scan) {
+                            ScanRow(scan: scan, isExporting: exporting == scan) { export(scan) }
+                        }
                             .swipeActions {
                                 Button("Delete", systemImage: "trash") { deleting = scan }
                                     .tint(.red)
@@ -26,6 +30,7 @@ struct LibraryView: View {
                 }
             }
             .navigationTitle("SpatialObjekt")
+            .navigationDestination(for: Scan.self) { WorldView(scan: $0) }
             .safeAreaInset(edge: .bottom) {
                 Button(action: startCapture) {
                     Label("New scan", systemImage: "viewfinder")
@@ -38,7 +43,7 @@ struct LibraryView: View {
                 .padding()
             }
         }
-        .fullScreenCover(item: $capture, onDismiss: library.reload) { CaptureView(capture: $0) }
+        .fullScreenCover(item: $capture, onDismiss: showResult) { CaptureView(capture: $0) }
         .sheet(item: $exported) { ShareSheet(url: $0.url) }
         .confirmationDialog(
             "Delete this scan and its photos?", isPresented: .isPresent($deleting),
@@ -53,7 +58,17 @@ struct LibraryView: View {
 
     private func startCapture() {
         let new = library.newFolder()
+        newFolder = new.folder
         capture = CaptureSession(folder: new.folder, name: new.name)
+    }
+
+    /// Opens the scan that was just saved. After a discarded one there is nothing to open.
+    private func showResult() {
+        library.reload()
+        if let new = library.scans.first(where: { $0.folder.lastPathComponent == newFolder?.lastPathComponent }) {
+            path = [new]
+        }
+        newFolder = nil
     }
 
     private func export(_ scan: Scan) {
@@ -71,7 +86,7 @@ struct LibraryView: View {
 
 extension CaptureSession: Identifiable {}
 
-private struct ExportedFile: Identifiable {
+struct ExportedFile: Identifiable {
     let url: URL
     var id: URL { url }
 }
@@ -120,7 +135,7 @@ private struct ScanRow: View {
     }
 }
 
-private struct ShareSheet: UIViewControllerRepresentable {
+struct ShareSheet: UIViewControllerRepresentable {
     let url: URL
 
     func makeUIViewController(context: Context) -> UIActivityViewController {
