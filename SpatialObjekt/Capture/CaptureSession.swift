@@ -47,6 +47,7 @@ final class CaptureSession: NSObject, ObservableObject, ARSessionDelegate {
     private var manualRequested = false
     private var hasShortenedExposure = false
     private var nextNumber = 1
+    private var replacedFiles: [String] = []
 
     init(folder: URL, name: String) {
         self.folder = folder
@@ -117,11 +118,14 @@ final class CaptureSession: NSObject, ObservableObject, ARSessionDelegate {
 
     private func save(completion: @escaping () -> Void = {}) {
         writer.whenIdle { [self] in
-            writer.perform { [file, folder, points = cloud.points] in
+            writer.perform { [file, folder, replacedFiles, points = cloud.points] in
                 var file = file
                 file.frames.sort { $0.file < $1.file }
                 try JSONEncoder().encode(file).write(to: folder.appending(path: "scan.json"), options: .atomic)
                 try PointFile.encode(points).write(to: folder.appending(path: PointFile.name), options: .atomic)
+                for name in replacedFiles {
+                    try? FileManager.default.removeItem(at: folder.appending(path: "images/\(name)"))
+                }
             } completion: { [self] result in
                 if case .failure(let failure) = result {
                     error = "Can't save the scan. \(failure.localizedDescription)"
@@ -139,12 +143,20 @@ final class CaptureSession: NSObject, ObservableObject, ARSessionDelegate {
             exposure: camera.exposureDuration, focalLength: camera.intrinsics[0][0]
         )
         let tracking = Self.hint(for: camera.trackingState)
-        let isFull = nextNumber > Self.maximumPhotos
+        let isFull = photoCount + writer.pending >= Self.maximumPhotos
 
-        if tracking == nil, !isFull, !writer.isBusy, decision != .tooFast {
-            if manualRequested || (mode == .auto && isRunning && decision == .capture) {
+        if tracking == nil, !writer.isBusy, decision != .tooFast {
+            if manualRequested, !isFull {
                 manualRequested = false
                 takePhoto(frame)
+            } else if mode == .auto && isRunning {
+                switch gate.choose(
+                    decision, pose: camera.transform, uncovered: coverage.uncoveredShare, photos: coveragePhotos
+                ) {
+                case .add where !isFull: takePhoto(frame)
+                case .replace(let id): takePhoto(frame, replacing: id)
+                default: break
+                }
             }
         }
 
@@ -162,6 +174,8 @@ final class CaptureSession: NSObject, ObservableObject, ARSessionDelegate {
             mode == .auto ? "Tap the button, then walk slowly" : "Tap to take a photo"
         } else if mode == .auto && !isRunning && !isFull {
             "Paused. Tap the button to continue"
+        } else if isRunning, photoCount >= 5, coverage.uncoveredShare > 0.4 {
+            "Step sideways over the blue areas"
         } else {
             String?.none
         }
@@ -207,22 +221,25 @@ final class CaptureSession: NSObject, ObservableObject, ARSessionDelegate {
         }
     }
 
-    private func takePhoto(_ frame: ARFrame) {
+    private func takePhoto(_ frame: ARFrame, replacing old: Int? = nil) {
         let number = nextNumber
         nextNumber += 1
-        let name = String(format: "%05d.jpg", number)
+        let name = Self.fileName(number)
         let record = ScanFile.Frame(file: name, camera: frame.camera, time: frame.timestamp)
         let pose = frame.camera.transform
+        let blur = gate.blur
         gate.photoTaken(at: pose)
         addPoints(frame)
+        coveragePhotos.removeAll { $0.id == old }
 
         writer.write(frame.capturedImage, to: folder.appending(path: "images/\(name)")) { [self] result in
             switch result {
             case .success(let preview):
+                if let old { remove(old) }
                 file.frames.append(record)
                 photoCount = file.frames.count
                 photos.append(MapPhoto(id: number, pose: pose, preview: preview))
-                coveragePhotos.append(Coverage.Photo(record, pose: pose))
+                coveragePhotos.append(Coverage.Photo(record, pose: pose, id: number, blur: blur))
                 if photoCount % 20 == 0 { save() }
             case .failure(let failure):
                 isRunning = false
@@ -230,6 +247,16 @@ final class CaptureSession: NSObject, ObservableObject, ARSessionDelegate {
             }
         }
     }
+
+    private func remove(_ number: Int) {
+        let name = Self.fileName(number)
+        guard file.frames.contains(where: { $0.file == name }) else { return }
+        file.frames.removeAll { $0.file == name }
+        photos.removeAll { $0.id == number }
+        replacedFiles.append(name)
+    }
+
+    private static func fileName(_ number: Int) -> String { String(format: "%05d.jpg", number) }
 
     private func addPoints(_ frame: ARFrame) {
         guard let features = frame.rawFeaturePoints?.points else { return }

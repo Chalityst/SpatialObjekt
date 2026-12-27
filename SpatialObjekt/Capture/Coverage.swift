@@ -3,13 +3,21 @@ import simd
 
 struct Coverage {
     struct Photo {
+        static let mostUsefulBlur: Float = 8
+
+        var id: Int
+        var blur: Float
         var worldToCamera: simd_float4x4
         var position: SIMD3<Float>
+        var forward: SIMD3<Float>
         var focal: SIMD2<Float>
         var center: SIMD2<Float>
         var size: SIMD2<Float>
 
-        init(_ frame: ScanFile.Frame, pose: simd_float4x4) {
+        init(_ frame: ScanFile.Frame, pose: simd_float4x4, id: Int = 0, blur: Float = 0) {
+            self.id = id
+            self.blur = blur
+            forward = pose.forward
             worldToCamera = pose.inverse
             position = pose.position
             focal = [frame.fx, frame.fy]
@@ -32,15 +40,19 @@ struct Coverage {
     static func isCovered(_ point: SIMD3<Float>, from eye: SIMD3<Float>, by photos: [Photo]) -> Bool {
         let distance = simd_distance(point, eye)
         let view = (point - eye) / max(distance, 0.001)
-        var count = 0
-        for photo in photos {
+        let baseline = max(0.08, distance * 0.03)
+        var first: SIMD3<Float>?
+        for photo in photos where photo.blur <= Photo.mostUsefulBlur {
             let offset = point - photo.position
             let photoDistance = simd_length(offset)
             guard photoDistance < max(distance * 2, 1),
                   simd_dot(offset / max(photoDistance, 0.001), view) > 0.6,
                   photo.sees(point) else { continue }
-            count += 1
-            if count == 2 { return true }
+            guard let start = first else {
+                first = photo.position
+                continue
+            }
+            if simd_distance(start, photo.position) >= baseline { return true }
         }
         return false
     }
@@ -66,4 +78,8 @@ struct CoverageGrid: Equatable {
     static let rows = 24
 
     var covered = [Bool](repeating: false, count: columns * rows)
+
+    var uncoveredShare: Float {
+        Float(covered.lazy.filter { !$0 }.count) / Float(covered.count)
+    }
 }

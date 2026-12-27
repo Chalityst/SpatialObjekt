@@ -45,6 +45,59 @@ final class CaptureTests: XCTestCase {
         XCTAssertEqual(photosWhile(turning: 90, walking: 0, exposure: 1 / 60), 0, "far too fast")
     }
 
+    private func arrive(blurOf blur: Float, last: simd_float4x4, now: simd_float4x4) -> (CaptureGate, CaptureGate.Decision) {
+        var gate = CaptureGate()
+        gate.photoTaken(at: last)
+        var before = now
+        before.columns.3.x -= blur * 1.5 / 1000
+        _ = gate.update(pose: before, time: 0, exposure: 0.01, focalLength: 1000)
+        let decision = gate.update(pose: now, time: 0.01, exposure: 0.01, focalLength: 1000)
+        XCTAssertEqual(gate.blur, blur, accuracy: 0.1)
+        return (gate, decision)
+    }
+
+    private func taken(_ id: Int, x: Float, blur: Float) -> Coverage.Photo {
+        var result = photo(x: x)
+        result.id = id
+        result.blur = blur
+        return result
+    }
+
+    func testRetakesABlurredPhotoWhenPannedBack() {
+        let photos = [taken(1, x: 0, blur: 10), taken(2, x: 1, blur: 2)]
+        let (back, due) = arrive(blurOf: 2, last: pose(x: 1), now: pose(x: 0.05))
+        XCTAssertEqual(back.choose(due, pose: pose(x: 0.05), uncovered: 0, photos: photos), .replace(1))
+        let (again, dueAgain) = arrive(blurOf: 9, last: pose(x: 1), now: pose(x: 0.05))
+        XCTAssertEqual(
+            again.choose(dueAgain, pose: pose(x: 0.05), uncovered: 0, photos: photos), .skip, "not sharper")
+    }
+
+    func testPansOverFinishedAreasWithoutNewPhotos() {
+        let photos = [taken(1, x: 0, blur: 2), taken(2, x: 1, blur: 2)]
+        let (gate, due) = arrive(blurOf: 1, last: pose(x: 1), now: pose(x: 0.12))
+        XCTAssertEqual(gate.choose(due, pose: pose(x: 0.12), uncovered: 0, photos: photos), .skip)
+        XCTAssertEqual(gate.choose(due, pose: pose(x: 0.12), uncovered: 0.5, photos: photos), .add, "weak area")
+        XCTAssertEqual(gate.choose(due, pose: pose(x: 0.05), uncovered: 0.5, photos: photos), .skip, "same spot")
+    }
+
+    func testBlurredPhotosAndTurningOnTheSpotDoNotCover() {
+        let point = SIMD3<Float>(0, 0, -2)
+        XCTAssertFalse(Coverage.isCovered(point, from: .zero, by: [photo(x: 0), photo(x: 0.01)]))
+        XCTAssertFalse(Coverage.isCovered(point, from: .zero, by: [photo(x: 0), taken(2, x: 0.3, blur: 10)]))
+    }
+
+    @MainActor
+    func testMapDropsReplacedPhotos() {
+        let map = ScanMapScene()
+        let picture = UIGraphicsImageRenderer(size: CGSize(width: 12, height: 16)).image { _ in }
+        let photos = (0..<4).map { MapPhoto(id: $0, pose: pose(x: Float($0)), preview: picture) }
+        map.update(points: [], photos: Array(photos[0..<3]), pose: pose())
+        let old = map.photoNodes[1]
+        map.update(points: [], photos: [photos[0], photos[2], photos[3]], pose: pose())
+        XCTAssertNil(old.parent)
+        XCTAssertEqual(map.photoNodes.map(\.simdPosition.x), [0, 2, 3])
+    }
+
     func testRefusesBlurredPhotos() {
         var gate = CaptureGate()
         _ = gate.update(pose: pose(), time: 0, exposure: 0.02, focalLength: 1450)

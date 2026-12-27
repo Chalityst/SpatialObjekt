@@ -8,11 +8,21 @@ struct CaptureGate {
         case wait
     }
 
+    enum Choice: Equatable {
+        case skip
+        case add
+        case replace(Int)
+    }
+
     var minimumDistance: Float = 0.2
     var minimumAngle: Float = 12 * .pi / 180
     var sharpBlur: Float = 4
     var maximumBlur: Float = 12
 
+    var weakShare: Float = 0.25
+    var weakDistance: Float = 0.1
+
+    private(set) var blur = Float.infinity
     private(set) var lastPhoto: simd_float4x4?
     private var previous: (pose: simd_float4x4, time: TimeInterval)?
 
@@ -22,7 +32,7 @@ struct CaptureGate {
         defer { previous = (pose, time) }
         guard let previous, time > previous.time else { return .wait }
 
-        let blur = Self.blur(
+        blur = Self.blur(
             from: previous.pose, to: pose, elapsed: Float(time - previous.time),
             exposure: Float(exposure), focalLength: focalLength
         )
@@ -36,12 +46,34 @@ struct CaptureGate {
         return blur <= allowed ? .capture : .wait
     }
 
+    func choose(
+        _ decision: Decision, pose: simd_float4x4, uncovered: Float, photos: [Coverage.Photo]
+    ) -> Choice {
+        guard decision != .tooFast else { return .skip }
+        let similar = photos.filter {
+            simd_distance($0.position, pose.position) < minimumDistance * 0.75
+                && Self.angle(between: $0.forward, and: pose.forward) < minimumAngle * 0.75
+        }
+        if let worst = similar.max(by: { $0.blur < $1.blur }), worst.blur > sharpBlur, blur < worst.blur * 0.6 {
+            return .replace(worst.id)
+        }
+        if decision == .capture, similar.isEmpty { return .add }
+
+        guard uncovered > weakShare, blur <= sharpBlur else { return .skip }
+        let others = photos.map(\.position) + (lastPhoto.map { [$0.position] } ?? [])
+        return others.allSatisfy { simd_distance($0, pose.position) >= weakDistance } ? .add : .skip
+    }
+
     mutating func photoTaken(at pose: simd_float4x4) {
         lastPhoto = pose
     }
 
     static func angle(from a: simd_float4x4, to b: simd_float4x4) -> Float {
-        2 * asin(min(1, simd_distance(simd_normalize(a.forward), simd_normalize(b.forward)) / 2))
+        angle(between: a.forward, and: b.forward)
+    }
+
+    static func angle(between a: SIMD3<Float>, and b: SIMD3<Float>) -> Float {
+        2 * asin(min(1, simd_distance(simd_normalize(a), simd_normalize(b)) / 2))
     }
 
     static func blur(

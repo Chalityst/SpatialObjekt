@@ -27,7 +27,9 @@ You need a Mac with Xcode 16 or later. Intel machines stop at macOS 26 and Xcode
 
 ## Scan
 
-- **Auto** takes a photo each time you have moved or turned enough. **Manual** takes one per tap.
+- **Auto** takes a photo each time you have moved or turned enough. Pan back over an area and it
+  replaces blurred photos with sharper ones and adds photos where the area is still blue.
+  **Manual** takes one per tap.
 - Blue areas still need photos. White lines are flat surfaces that will become parts.
 - Walk sideways around the place, once looking across and once looking down. 100 to 300 photos suit a
   room. Turning on the spot gives no depth.

@@ -50,7 +50,9 @@ final class ScanMapScene: NSObject, SCNSceneRendererDelegate {
     private var pointCount = 0
     private var firstOpenPoint = 0
     private var openPoints: SCNNode?
-    private(set) var photoNodes: [SCNNode] = []
+    private var lastPhotos: [Int] = []
+    private var nodesByPhoto: [Int: SCNNode] = [:]
+    var photoNodes: [SCNNode] { lastPhotos.compactMap { nodesByPhoto[$0] } }
 
     private struct Motion {
         var target: (position: SIMD3<Float>, turn: simd_quatf)?
@@ -90,12 +92,8 @@ final class ScanMapScene: NSObject, SCNSceneRendererDelegate {
 
     func update(points: [MapPoint], photos: [MapPhoto], pose: simd_float4x4) {
         if points.count > pointCount { addStars(points) }
-        for photo in photos.dropFirst(photoNodes.count) {
-            let node = Self.floating(photo)
-            photoNodes.append(node)
-            scene.rootNode.addChildNode(node)
-        }
-        if photoNodes.count > Self.mostPhotos { showNearestPhotos(to: pose.position) }
+        if photos.count != lastPhotos.count || photos.last?.id != lastPhotos.last { showPhotos(photos) }
+        if lastPhotos.count > Self.mostPhotos { showNearestPhotos(to: pose.position) }
 
         let target = (position: pose.position, turn: Self.heading(of: pose))
         let isFirst = motion.withLockUnchecked { motion in
@@ -105,6 +103,20 @@ final class ScanMapScene: NSObject, SCNSceneRendererDelegate {
         if isFirst {
             phone.simdPosition = target.position
             phone.simdOrientation = target.turn
+        }
+    }
+
+    private func showPhotos(_ photos: [MapPhoto]) {
+        lastPhotos = photos.map(\.id)
+        let current = Set(lastPhotos)
+        for (id, node) in nodesByPhoto where !current.contains(id) {
+            node.removeFromParentNode()
+            nodesByPhoto[id] = nil
+        }
+        for photo in photos where nodesByPhoto[photo.id] == nil {
+            let node = Self.floating(photo)
+            nodesByPhoto[photo.id] = node
+            scene.rootNode.addChildNode(node)
         }
     }
 
@@ -122,6 +134,7 @@ final class ScanMapScene: NSObject, SCNSceneRendererDelegate {
     }
 
     private func showNearestPhotos(to position: SIMD3<Float>) {
+        let photoNodes = photoNodes
         let distances = photoNodes.map { simd_distance_squared($0.simdPosition, position) }
         let limit = distances.sorted()[Self.mostPhotos - 1]
         for (node, distance) in zip(photoNodes, distances) where node.isHidden != (distance > limit) {
