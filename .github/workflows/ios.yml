@@ -35,3 +35,17 @@ jobs:
         with:
           name: screens
           path: build/screens
+      # Unsigned: a sideloading tool signs it with the person's own Apple ID while installing.
+      - name: Package for sideloading
+        run: |
+          mkdir -p build/ipa/Payload
+          cp -R build/derived/Build/Products/Release-iphoneos/SpatialObjekt.app build/ipa/Payload/
+          cd build/ipa
+          zip -qry SpatialObjekt.ipa Payload
+          unzip -l SpatialObjekt.ipa
+          plutil -p Payload/SpatialObjekt.app/Info.plist | grep -E 'MinimumOS|Bundle(Identifier|Executable)|Camera'
+          lipo -info Payload/SpatialObjekt.app/SpatialObjekt
+      - uses: actions/upload-artifact@v7
+        with:
+          name: SpatialObjekt-ipa
+          path: build/ipa/SpatialObjekt.ipa
