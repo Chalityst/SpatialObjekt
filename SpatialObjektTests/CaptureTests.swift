@@ -23,6 +23,28 @@ final class CaptureTests: XCTestCase {
         XCTAssertEqual(step(pose(turn: 0.25), 4), .capture)
     }
 
+    private func photosWhile(turning degrees: Float, walking speed: Float, exposure: Double) -> Int {
+        var gate = CaptureGate()
+        var count = 0
+        for i in 0..<600 {
+            let time = Double(i) / 60
+            let now = pose(x: Float(time) * speed, turn: Float(time) * degrees * .pi / 180)
+            if gate.update(pose: now, time: time, exposure: exposure, focalLength: 1450) == .capture {
+                gate.photoTaken(at: now)
+                count += 1
+            }
+        }
+        return count
+    }
+
+    func testAutoKeepsTakingPhotosWhileMoving() {
+        XCTAssertGreaterThanOrEqual(photosWhile(turning: 0, walking: 0.5, exposure: 1 / 60), 12)
+        XCTAssertGreaterThanOrEqual(photosWhile(turning: 25, walking: 0, exposure: 1 / 60), 10)
+        XCTAssertGreaterThanOrEqual(photosWhile(turning: 20, walking: 0.3, exposure: 1 / 100), 10)
+        XCTAssertEqual(photosWhile(turning: 0, walking: 0, exposure: 1 / 60), 1, "standing still")
+        XCTAssertEqual(photosWhile(turning: 90, walking: 0, exposure: 1 / 60), 0, "far too fast")
+    }
+
     func testRefusesBlurredPhotos() {
         var gate = CaptureGate()
         _ = gate.update(pose: pose(), time: 0, exposure: 0.02, focalLength: 1450)

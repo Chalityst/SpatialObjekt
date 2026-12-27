@@ -10,7 +10,8 @@ struct CaptureGate {
 
     var minimumDistance: Float = 0.2
     var minimumAngle: Float = 12 * .pi / 180
-    var maximumBlur: Float = 4
+    var sharpBlur: Float = 4
+    var maximumBlur: Float = 12
 
     private(set) var lastPhoto: simd_float4x4?
     private var previous: (pose: simd_float4x4, time: TimeInterval)?
@@ -27,9 +28,12 @@ struct CaptureGate {
         )
         if blur > maximumBlur { return .tooFast }
         guard let lastPhoto else { return .capture }
-        let moved = simd_distance(pose.position, lastPhoto.position) >= minimumDistance
-        let turned = Self.angle(from: lastPhoto, to: pose) >= minimumAngle
-        return moved || turned ? .capture : .wait
+        let progress = max(
+            simd_distance(pose.position, lastPhoto.position) / minimumDistance,
+            Self.angle(from: lastPhoto, to: pose) / minimumAngle)
+        guard progress >= 1 else { return .wait }
+        let allowed = simd_mix(sharpBlur, maximumBlur, min(progress - 1, 1))
+        return blur <= allowed ? .capture : .wait
     }
 
     mutating func photoTaken(at pose: simd_float4x4) {
@@ -37,7 +41,7 @@ struct CaptureGate {
     }
 
     static func angle(from a: simd_float4x4, to b: simd_float4x4) -> Float {
-        acos(min(1, max(-1, simd_dot(simd_normalize(a.forward), simd_normalize(b.forward)))))
+        2 * asin(min(1, simd_distance(simd_normalize(a.forward), simd_normalize(b.forward)) / 2))
     }
 
     static func blur(

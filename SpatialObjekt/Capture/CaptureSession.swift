@@ -1,4 +1,5 @@
 import ARKit
+import AVFoundation
 import Combine
 import UIKit
 
@@ -44,6 +45,7 @@ final class CaptureSession: NSObject, ObservableObject, ARSessionDelegate {
     private var isUpdatingCoverage = false
     private var lastRefresh: TimeInterval = 0
     private var manualRequested = false
+    private var hasShortenedExposure = false
     private var nextNumber = 1
 
     init(folder: URL, name: String) {
@@ -130,6 +132,7 @@ final class CaptureSession: NSObject, ObservableObject, ARSessionDelegate {
     }
 
     func session(_ session: ARSession, didUpdate frame: ARFrame) {
+        shortenExposure()
         let camera = frame.camera
         let decision = gate.update(
             pose: camera.transform, time: frame.timestamp,
@@ -157,10 +160,24 @@ final class CaptureSession: NSObject, ObservableObject, ARSessionDelegate {
             "Move slower"
         } else if photoCount == 0 {
             mode == .auto ? "Tap the button, then walk slowly" : "Tap to take a photo"
+        } else if mode == .auto && !isRunning && !isFull {
+            "Paused. Tap the button to continue"
         } else {
             String?.none
         }
         if hint != newHint { hint = newHint }
+    }
+
+    private func shortenExposure() {
+        guard !hasShortenedExposure else { return }
+        hasShortenedExposure = true
+        guard let camera = ARWorldTrackingConfiguration.configurableCaptureDeviceForPrimaryCamera,
+              (try? camera.lockForConfiguration()) != nil else { return }
+        defer { camera.unlockForConfiguration() }
+        let longest = CMTime(value: 1, timescale: 100)
+        let format = camera.activeFormat
+        guard longest >= format.minExposureDuration, longest <= format.maxExposureDuration else { return }
+        camera.activeMaxExposureDuration = longest
     }
 
     func session(_ session: ARSession, didFailWithError error: Error) {
