@@ -65,17 +65,19 @@ struct PhotoRelief {
                     let spot = SIMD2(Float(column) / Float(columns), Float(row) / Float(rows))
                     let pixel = spot * view.size
                     let flatRay = (pixel - view.center) / view.focal
+                    let flatRay3 = SIMD3(flatRay, 1)
                     let turned = pose * SIMD4(flatRay.x, -flatRay.y, -1, 0)
                     let ray = SIMD3(turned.x, turned.y, turned.z)
-                    let near = depth(at: pixel, from: known)
+                    let near = depth(at: pixel, from: known, width: view.size.x)
                     let flat = flats.compactMap { $0.depth(from: view.position, along: ray) }.min()
-                    let isFlat = flat.map { near == nil || near! > $0 * 0.8 } ?? false
-                    let distance = isFlat ? flat! : near ?? unknownDepth
+                    let isFlat = flat.map { near == nil || near!.depth > $0 * 0.8 } ?? false
+                    let distance = isFlat ? flat! : near?.depth ?? unknownDepth / simd_length(flatRay3)
                     let position = view.position + ray * distance
                     sheet.depths.append(distance)
                     positions.append(position)
                     spots.append(spot)
-                    needed.append(!isFlat && !sheets.contains { $0.shows(position) })
+                    let isKnown = flats.isEmpty || near.map { $0.gap < view.size.x * 0.12 } ?? false
+                    needed.append(!isFlat && isKnown && !sheets.contains { $0.shows(position) })
                 }
             }
             let kept = triangles(depths: sheet.depths, needed: needed)
@@ -101,25 +103,26 @@ struct PhotoRelief {
     }
 
     private static func depth(
-        at pixel: SIMD2<Float>, from known: [(pixel: SIMD2<Float>, depth: Float)]
-    ) -> Float? {
+        at pixel: SIMD2<Float>, from known: [(pixel: SIMD2<Float>, depth: Float)], width: Float
+    ) -> (depth: Float, gap: Float)? {
         guard !known.isEmpty else { return nil }
         var nearest: [(distance: Float, depth: Float)] = []
         for point in known {
             let distance = simd_distance_squared(point.pixel, pixel)
-            if nearest.count == 6, distance >= nearest[5].distance { continue }
+            if nearest.count == 12, distance >= nearest[11].distance { continue }
             let place = nearest.firstIndex { $0.distance > distance } ?? nearest.count
             nearest.insert((distance, point.depth), at: place)
-            if nearest.count > 6 { nearest.removeLast() }
+            if nearest.count > 12 { nearest.removeLast() }
         }
+        let softness = (width * 0.05) * (width * 0.05)
         var total: Float = 0
         var weights: Float = 0
         for point in nearest {
-            let weight = 1 / (point.distance + 400)
+            let weight = 1 / (point.distance + softness)
             total += weight / point.depth
             weights += weight
         }
-        return weights / total
+        return (weights / total, nearest[0].distance.squareRoot())
     }
 
     private static func triangles(depths: [Float], needed: [Bool]) -> [Int32] {

@@ -109,7 +109,7 @@ final class WorldScene: ObservableObject {
     @Published private(set) var isLoading = true
     @Published private(set) var middle = SIMD3<Float>.zero
     @Published var showsSurfaces = true { didSet { surfaces.isHidden = !showsSurfaces } }
-    @Published var showsPoints = true { didSet { points.isHidden = !showsPoints } }
+    @Published var showsPoints = false { didSet { points.isHidden = !showsPoints } }
     @Published var showsPhotos = false {
         didSet {
             photos.isHidden = !showsPhotos
@@ -133,6 +133,7 @@ final class WorldScene: ObservableObject {
         camera.camera?.zNear = 0.05
         camera.camera?.zFar = 200
         photos.isHidden = true
+        points.isHidden = true
         for node in [camera, surfaces, points, photos] { scene.rootNode.addChildNode(node) }
     }
 
@@ -142,13 +143,17 @@ final class WorldScene: ObservableObject {
         defer { isLoading = false }
         let folder = folder
         let (file, tracked, reliefs) = await Task.detached { () -> (ScanFile?, [MapPoint], [PhotoRelief]) in
-            let file = (try? Data(contentsOf: folder.appending(path: "scan.json")))
+            var file = (try? Data(contentsOf: folder.appending(path: "scan.json")))
                 .flatMap { try? JSONDecoder().decode(ScanFile.self, from: $0) }
             let points = (try? Data(contentsOf: folder.appending(path: PointFile.name))).map(PointFile.decode)
             let steady = PointCloud.withoutStrays(points ?? [])
-            let planes = file?.planes ?? []
+            var planes = file?.planes ?? []
+            planes += PlaneFinder.find(
+                in: PointCloud.off(planes, steady).map(\.position),
+                eyes: file?.frames.compactMap { simd_float4x4(values: $0.transform)?.position } ?? [])
             let reliefs = PhotoRelief.make(
                 frames: file?.frames ?? [], planes: planes, points: steady.map(\.position))
+            file?.planes = planes
             return (file, PointCloud.off(planes, steady), reliefs)
         }.value
         guard let file else { return }

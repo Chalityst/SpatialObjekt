@@ -74,7 +74,7 @@ enum SampleRoom {
         for surface in surfaces {
             for _ in 0..<500 {
                 let spot = surface.transform * SIMD4<Float>(
-                    .random(in: -0.5...0.5) * surface.size.x, .random(in: 0...0.03),
+                    .random(in: -0.5...0.5) * surface.size.x, .random(in: -0.03...0.03),
                     .random(in: -0.5...0.5) * surface.size.y, 1)
                 points.append(MapPoint(position: [spot.x, spot.y, spot.z], color: .random(in: 0.4...1)))
             }

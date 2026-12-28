@@ -258,6 +258,39 @@ final class CaptureTests: XCTestCase {
             "the same view is only shown once")
     }
 
+    func testFindsWallsAndFloorFromPoints() throws {
+        var points: [SIMD3<Float>] = []
+        func noise() -> Float { .random(in: -0.03...0.03) }
+        for _ in 0..<400 {
+            points.append([.random(in: -2...2), -1.4 + noise(), .random(in: -1.8...1.8)])
+            points.append([.random(in: -2...2), .random(in: -1.2...1), -1.8 + noise()])
+            points.append([-2 + noise(), .random(in: -1.2...1), .random(in: -1.8...1.8)])
+        }
+        for _ in 0..<150 { points.append(.random(in: -2...2)) }
+        let planes = PlaneFinder.find(in: points, eyes: [[0.5, 0, 0.5]])
+        XCTAssertEqual(planes.count, 3)
+        let floor = try XCTUnwrap(planes.first { $0.classification == "floor" })
+        let floorPlace = try XCTUnwrap(simd_float4x4(values: floor.transform))
+        XCTAssertEqual(floorPlace.position.y, -1.4, accuracy: 0.02)
+        XCTAssertEqual(max(floor.width, floor.length), 4, accuracy: 0.3)
+        XCTAssertEqual(min(floor.width, floor.length), 3.6, accuracy: 0.3)
+        let walls = planes.filter { $0.classification == "wall" }
+        XCTAssertEqual(walls.count, 2)
+        for wall in walls {
+            let place = try XCTUnwrap(simd_float4x4(values: wall.transform))
+            let normal = SIMD3(place.columns.1.x, place.columns.1.y, place.columns.1.z)
+            XCTAssertGreaterThan(simd_dot(normal, SIMD3(0.5, 0, 0.5) - place.position), 0, "faces the room")
+            XCTAssertEqual(place.determinant, 1, accuracy: 0.001)
+            XCTAssertEqual(place.position.y - wall.length / 2, -1.4, accuracy: 0.05, "stands on the floor")
+            XCTAssertGreaterThan(max(abs(normal.x), abs(normal.z)), 0.998)
+        }
+    }
+
+    func testFindsNoPlanesInScatteredPoints() {
+        let points = (0..<800).map { _ in SIMD3<Float>.random(in: -2...2) }
+        XCTAssertTrue(PlaneFinder.find(in: points, eyes: [.zero]).isEmpty)
+    }
+
     @MainActor
     func testPreviewIsNeverEmpty() throws {
         for (name, findsPoints) in [("world-points-only", true), ("world-photos-only", false)] {
