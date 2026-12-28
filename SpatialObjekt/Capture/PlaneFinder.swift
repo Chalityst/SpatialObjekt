@@ -31,17 +31,31 @@ enum PlaneFinder {
             let level = bestLevel(left, enough)
             let wall = bestWall(left, enough)
             if let level, level.points.count >= wall?.count ?? 0 {
-                left.removeAll { abs($0.y - level.height) < thickness }
+                left.removeAll { abs($0.y - level.height) < thickness * 2.4 }
                 if isFilled(level.points.map { [$0.x, $0.z] }) { levels.append(level) }
             } else if let wall {
                 let near = left.filter { abs(simd_dot($0, wall.normal) - wall.offset) < thickness }
-                left.removeAll { abs(simd_dot($0, wall.normal) - wall.offset) < thickness }
+                left.removeAll { abs(simd_dot($0, wall.normal) - wall.offset) < thickness * 2.4 }
                 if let wall = measured(near, eye) { walls.append(wall) }
             } else {
                 break
             }
         }
         return shaped(walls, levels, eye)
+    }
+
+    static func without(_ known: [ScanFile.Plane], _ found: [ScanFile.Plane]) -> [ScanFile.Plane] {
+        let places = known.compactMap { plane in
+            simd_float4x4(values: plane.transform).map { ($0.inverse, plane.width / 2, plane.length / 2) }
+        }
+        return found.filter { plane in
+            guard let place = simd_float4x4(values: plane.transform) else { return false }
+            return !places.contains { toKnown, halfWidth, halfLength in
+                let local = toKnown * place
+                return abs(local.columns.1.y) > 0.95 && abs(local.position.y) < 0.2
+                    && abs(local.position.x) < halfWidth + 0.3 && abs(local.position.z) < halfLength + 0.3
+            }
+        }
     }
 
     private static func bestLevel(_ points: [SIMD3<Float>], _ enough: Int) -> Level? {

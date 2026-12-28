@@ -51,10 +51,12 @@ final class PlanePainter {
     private let folder: URL
     private let photos: [Photo]
     private let furniture: [Blocker]
+    private let maps: [String: DepthMap]
     private let cache = NSCache<NSString, Pixels>()
 
-    init(folder: URL, frames: [ScanFile.Frame], planes: [ScanFile.Plane]) {
+    init(folder: URL, frames: [ScanFile.Frame], planes: [ScanFile.Plane], maps: [String: DepthMap] = [:]) {
         self.folder = folder
+        self.maps = maps
         furniture = planes.compactMap { plane in
             guard plane.alignment == "horizontal", !["floor", "ceiling"].contains(plane.classification),
                   let transform = simd_float4x4(values: plane.transform) else { return nil }
@@ -143,6 +145,7 @@ final class PlanePainter {
             guard seen > 0, !furniture.contains(where: { blocker in
                 spots.contains { blocker.hides($0, from: photo.view.position) }
             }) else { continue }
+            if let map = maps[photo.frame.file], spots.filter(map.hides).count > 1 { continue }
             found.append((index, facing / distance + (seen == spots.count ? 100 : 0)))
         }
         return found.sorted { $0.score > $1.score }.prefix(6).map(\.index)

@@ -292,6 +292,28 @@ final class CaptureTests: XCTestCase {
     }
 
     @MainActor
+    func testMeasuresDepthFromOverlappingPhotos() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        _ = try SampleRoom.photograph(into: folder)
+        let file = try JSONDecoder().decode(
+            ScanFile.self, from: Data(contentsOf: folder.appending(path: "scan.json")))
+        let clock = ContinuousClock()
+        var maps: [String: DepthMap] = [:]
+        let time = clock.measure {
+            maps = PhotoDepth.maps(folder: folder, frames: file.frames, for: PhotoDepth.spread(file.frames))
+        }
+        let points = PhotoDepth.points(maps)
+        let places = file.planes.compactMap { simd_float4x4(values: $0.transform)?.inverse }
+        let errors = points.map { point in
+            places.map { abs(($0 * SIMD4(point, 1)).y) }.min()!
+        }.sorted()
+        print("DEPTH \(maps.count) maps in \(time), \(points.count) points, median error \(errors[errors.count / 2]) m,"
+            + " 90% \(errors[errors.count * 9 / 10]) m")
+        XCTAssertGreaterThan(points.count, maps.count * 300)
+        XCTAssertLessThan(errors[errors.count / 2], 0.05)
+    }
+
+    @MainActor
     func testPreviewIsNeverEmpty() throws {
         for (name, findsPoints) in [("world-points-only", true), ("world-photos-only", false)] {
             let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)

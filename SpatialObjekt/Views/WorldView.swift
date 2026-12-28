@@ -142,21 +142,9 @@ final class WorldScene: ObservableObject {
         hasLoaded = true
         defer { isLoading = false }
         let folder = folder
-        let (file, tracked, reliefs) = await Task.detached { () -> (ScanFile?, [MapPoint], [PhotoRelief]) in
-            var file = (try? Data(contentsOf: folder.appending(path: "scan.json")))
-                .flatMap { try? JSONDecoder().decode(ScanFile.self, from: $0) }
-            let points = (try? Data(contentsOf: folder.appending(path: PointFile.name))).map(PointFile.decode)
-            let steady = PointCloud.withoutStrays(points ?? [])
-            var planes = file?.planes ?? []
-            planes += PlaneFinder.find(
-                in: PointCloud.off(planes, steady).map(\.position),
-                eyes: file?.frames.compactMap { simd_float4x4(values: $0.transform)?.position } ?? [])
-            let reliefs = PhotoRelief.make(
-                frames: file?.frames ?? [], planes: planes, points: steady.map(\.position))
-            file?.planes = planes
-            return (file, PointCloud.off(planes, steady), reliefs)
-        }.value
-        guard let file else { return }
+        let built = await Task.detached(priority: .userInitiated) { Self.build(folder) }.value
+        guard let built else { return }
+        let (file, tracked, reliefs, painter) = built
 
         if !tracked.isEmpty { points.addChildNode(ScanMapScene.stars(tracked[...])) }
         frames = file.frames
@@ -169,7 +157,6 @@ final class WorldScene: ObservableObject {
             + planes.flatMap(Self.corners(of:))
             + reliefs.flatMap { relief in relief.triangles.map { relief.positions[Int($0)] } })
 
-        let painter = PlanePainter(folder: folder, frames: frames, planes: file.planes)
         await withTaskGroup(of: (ScanFile.Plane, CGImage?).self) { group in
             var waiting = planes.makeIterator()
             func startNext() {
@@ -204,6 +191,27 @@ final class WorldScene: ObservableObject {
         material.diffuse.contents = picture
         geometry.materials = [material]
         return SCNNode(geometry: geometry)
+    }
+
+    private typealias Built = (file: ScanFile, points: [MapPoint], reliefs: [PhotoRelief], painter: PlanePainter)
+
+    nonisolated private static func build(_ folder: URL) -> Built? {
+        guard let data = try? Data(contentsOf: folder.appending(path: "scan.json")),
+              var file = try? JSONDecoder().decode(ScanFile.self, from: data) else { return nil }
+        let points = (try? Data(contentsOf: folder.appending(path: PointFile.name))).map(PointFile.decode) ?? []
+        let chosen = PhotoDepth.spread(file.frames)
+        let maps = PhotoDepth.maps(folder: folder, frames: file.frames, for: chosen)
+        let found = PlaneFinder.find(
+            in: PointCloud.off(file.planes, points).map(\.position) + PhotoDepth.points(maps),
+            eyes: file.frames.compactMap { simd_float4x4(values: $0.transform)?.position })
+        file.planes += PlaneFinder.without(file.planes, found)
+        let steady = PointCloud.withoutStrays(points)
+        let reliefs = PhotoRelief.make(
+            frames: chosen, planes: file.planes, points: steady.map(\.position), maps: maps)
+        let painter = PlanePainter(
+            folder: folder, frames: chosen.count < PhotoDepth.mostPhotos ? chosen : file.frames,
+            planes: file.planes, maps: maps)
+        return (file, PointCloud.off(file.planes, steady), reliefs, painter)
     }
 
     func loadPhotos() {

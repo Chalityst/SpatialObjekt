@@ -10,6 +10,7 @@ struct Coverage {
         var worldToCamera: simd_float4x4
         var position: SIMD3<Float>
         var forward: SIMD3<Float>
+        var cameraToWorld: simd_float4x4
         var focal: SIMD2<Float>
         var center: SIMD2<Float>
         var size: SIMD2<Float>
@@ -18,11 +19,22 @@ struct Coverage {
             self.id = id
             self.blur = blur
             forward = pose.forward
+            cameraToWorld = pose
             worldToCamera = pose.inverse
             position = pose.position
             focal = [frame.fx, frame.fy]
             center = [frame.cx, frame.cy]
             size = [Float(frame.width), Float(frame.height)]
+        }
+
+        func ray(at pixel: SIMD2<Float>) -> SIMD3<Float> {
+            let flat = (pixel - center) / focal
+            let turned = cameraToWorld * SIMD4(flat.x, -flat.y, -1, 0)
+            return SIMD3(turned.x, turned.y, turned.z)
+        }
+
+        func point(at pixel: SIMD2<Float>, depth: Float) -> SIMD3<Float> {
+            position + ray(at: pixel) * depth
         }
 
         func project(_ point: SIMD3<Float>) -> SIMD2<Float>? {

@@ -1,9 +1,8 @@
 import simd
 
 struct PhotoRelief {
-    static let columns = 32
-    static let rows = 24
-    private static let mostPhotos = 48
+    static let columns = 48
+    static let rows = 36
     private static let unknownDepth: Float = 2.5
 
     var file: String
@@ -41,7 +40,8 @@ struct PhotoRelief {
     }
 
     static func make(
-        frames: [ScanFile.Frame], planes: [ScanFile.Plane], points: [SIMD3<Float>]
+        frames: [ScanFile.Frame], planes: [ScanFile.Plane], points: [SIMD3<Float>],
+        maps: [String: DepthMap] = [:]
     ) -> [PhotoRelief] {
         let flats = planes.compactMap { plane in
             simd_float4x4(values: plane.transform).map {
@@ -50,7 +50,9 @@ struct PhotoRelief {
         }
         var sheets: [Sheet] = []
         var reliefs: [PhotoRelief] = []
-        for (frame, pose) in spread(frames) {
+        for frame in frames {
+            guard let pose = simd_float4x4(values: frame.transform) else { continue }
+            let map = maps[frame.file]
             let view = Coverage.Photo(frame, pose: pose)
             let known = points.compactMap { point -> (pixel: SIMD2<Float>, depth: Float)? in
                 guard view.sees(point), let pixel = view.project(point) else { return nil }
@@ -64,19 +66,18 @@ struct PhotoRelief {
                 for column in 0...columns {
                     let spot = SIMD2(Float(column) / Float(columns), Float(row) / Float(rows))
                     let pixel = spot * view.size
-                    let flatRay = (pixel - view.center) / view.focal
-                    let flatRay3 = SIMD3(flatRay, 1)
-                    let turned = pose * SIMD4(flatRay.x, -flatRay.y, -1, 0)
-                    let ray = SIMD3(turned.x, turned.y, turned.z)
-                    let near = depth(at: pixel, from: known, width: view.size.x)
+                    let ray = view.ray(at: pixel)
+                    let measured = map?.sureDepth(at: spot)
+                    let near = measured.map { (depth: $0, gap: Float(0)) }
+                        ?? depth(at: pixel, from: known, width: view.size.x)
                     let flat = flats.compactMap { $0.depth(from: view.position, along: ray) }.min()
-                    let isFlat = flat.map { near == nil || near!.depth > $0 * 0.8 } ?? false
-                    let distance = isFlat ? flat! : near?.depth ?? unknownDepth / simd_length(flatRay3)
+                    let isFlat = flat.map { near == nil || near!.depth > $0 * (measured == nil ? 0.8 : 0.9) } ?? false
+                    let distance = isFlat ? flat! : near?.depth ?? unknownDepth / simd_length(ray)
                     let position = view.position + ray * distance
                     sheet.depths.append(distance)
                     positions.append(position)
                     spots.append(spot)
-                    let isKnown = flats.isEmpty || near.map { $0.gap < view.size.x * 0.12 } ?? false
+                    let isKnown = flats.isEmpty && maps.isEmpty || near.map { $0.gap < view.size.x * 0.12 } ?? false
                     needed.append(!isFlat && isKnown && !sheets.contains { $0.shows(position) })
                 }
             }
@@ -88,18 +89,6 @@ struct PhotoRelief {
             }
         }
         return reliefs
-    }
-
-    private static func spread(_ frames: [ScanFile.Frame]) -> [(ScanFile.Frame, simd_float4x4)] {
-        var chosen: [(ScanFile.Frame, simd_float4x4)] = []
-        for frame in frames where chosen.count < mostPhotos {
-            guard let pose = simd_float4x4(values: frame.transform) else { continue }
-            let isNew = chosen.allSatisfy {
-                simd_distance($0.1.position, pose.position) > 0.6 || CaptureGate.angle(from: $0.1, to: pose) > 0.3
-            }
-            if isNew { chosen.append((frame, pose)) }
-        }
-        return chosen
     }
 
     private static func depth(
@@ -133,7 +122,7 @@ struct PhotoRelief {
                 let corners = [a, a + 1, a + columns + 1, a + columns + 2]
                 let near = corners.map { depths[$0] }.min()!
                 let far = corners.map { depths[$0] }.max()!
-                guard corners.contains(where: { needed[$0] }), far < near * 1.4 else { continue }
+                guard corners.contains(where: { needed[$0] }), far < near * 1.25 else { continue }
                 result += [corners[0], corners[2], corners[1], corners[1], corners[2], corners[3]].map(Int32.init)
             }
         }
