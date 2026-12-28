@@ -36,7 +36,7 @@ You need a Mac with Xcode 16 or later. Intel machines stop at macOS 26 and Xcode
 - Blank walls, glass, mirrors and moving people don't scan well.
 
 The arrow finishes the scan and opens a 3D preview to turn and zoom. It shows flat surfaces coloured
-from your photos, the tracked points and where each photo was taken; the full mesh comes from the PC
+from your photos, a rough guess of the shapes in between, the tracked points and where each photo was taken; the full mesh comes from the PC
 tool. Share it as a `.zip` from the list, or copy it with the Files app.
 
 ## Make the Roblox files
