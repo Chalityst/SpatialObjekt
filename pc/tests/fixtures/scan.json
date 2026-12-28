@@ -1,0 +1,20 @@
+{
+  "version": 1,
+  "name": "Contract check",
+  "device": "iPhone",
+  "frames": [
+    {
+      "file": "00001.jpg", "width": 1920, "height": 1440,
+      "fx": 1450.5, "fy": 1450.5, "cx": 960, "cy": 720, "time": 12.5,
+      "transform": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0.5, 0.25, -1, 1]
+    }
+  ],
+  "planes": [
+    {
+      "alignment": "horizontal", "classification": "floor", "width": 3, "length": 2,
+      "transform": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, -1.5, 0, 1]
+    }
+  ],
+  "location": {"latitude": 48.8584, "longitude": 2.2945, "altitude": 35.5, "accuracy": 4.5, "x": 0.5, "z": -1},
+  "north": 90
+}
