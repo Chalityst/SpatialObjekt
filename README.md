@@ -63,7 +63,11 @@ The position is part of the shared `.zip`, so anyone you send it to can see wher
 
 ## Make the Roblox files
 
-Install [pixi](https://pixi.sh), then on Windows or Linux:
+On Windows, download this repository and double-click `pc/SpatialObjekt.bat`. The first start installs
+[pixi](https://pixi.sh) and downloads the tools, which can take several minutes. Then drop the scan
+`.zip` on the window, pick a quality and press Convert. Results go to `Documents\SpatialObjekt`.
+
+To use commands instead, install pixi, then on Windows or Linux:
 
 ```
 cd pc
