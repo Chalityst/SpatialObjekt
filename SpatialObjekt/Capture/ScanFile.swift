@@ -24,11 +24,31 @@ struct ScanFile: Codable, Equatable {
         var transform: [Float]
     }
 
+    struct Place: Codable, Hashable {
+        var latitude: Double
+        var longitude: Double
+        var altitude: Double?
+        var accuracy: Double
+        var x: Float
+        var z: Float
+
+        var text: String {
+            let spot = String(format: "%.5f, %.5f", locale: Locale(identifier: "en_US_POSIX"), latitude, longitude)
+            return "\(spot) (±\(Int(accuracy.rounded(.up))) m)"
+        }
+
+        var mapLink: URL? {
+            URL(string: "https://maps.apple.com/?ll=\(latitude),\(longitude)&q=Scan")
+        }
+    }
+
     var version = currentVersion
     var name: String
     var device: String
     var frames: [Frame] = []
     var planes: [Plane] = []
+    var location: Place?
+    var north: Double?
 }
 
 extension ScanFile.Frame {

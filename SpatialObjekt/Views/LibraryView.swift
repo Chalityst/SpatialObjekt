@@ -114,6 +114,11 @@ private struct ScanRow: View {
                 Text("\(scan.photoCount) photos, \(scan.surfaceCount) surfaces")
                     .font(.subheadline)
                     .foregroundStyle(.secondary)
+                if let place = scan.place {
+                    Label(place.text, systemImage: "location")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                }
             }
             Spacer()
             if isExporting {

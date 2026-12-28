@@ -1,3 +1,4 @@
+import CoreLocation
 import SceneKit
 import SwiftUI
 import XCTest
@@ -165,6 +166,36 @@ final class CaptureTests: XCTestCase {
         let written = try JSONSerialization.jsonObject(with: JSONEncoder().encode(file)) as? NSDictionary
         let original = try JSONSerialization.jsonObject(with: data) as? NSDictionary
         XCTAssertEqual(written, original)
+    }
+
+    func testKeepsTheMostAccurateRecentLocation() throws {
+        func fix(_ latitude: Double, accuracy: Double, age: Double = 0) -> CLLocation {
+            CLLocation(
+                coordinate: CLLocationCoordinate2D(latitude: latitude, longitude: 2), altitude: 30,
+                horizontalAccuracy: accuracy, verticalAccuracy: -1, timestamp: Date(timeIntervalSinceNow: -age))
+        }
+        var place = PlaceFinder.better(nil, fix(1, accuracy: 5, age: 60), at: .zero)
+        XCTAssertNil(place)
+        for next in [fix(2, accuracy: 40), fix(3, accuracy: 6), fix(4, accuracy: 20), fix(5, accuracy: -1)] {
+            place = PlaceFinder.better(place, next, at: [1, 2, 3])
+        }
+        XCTAssertEqual(place, ScanFile.Place(latitude: 3, longitude: 2, altitude: nil, accuracy: 6, x: 1, z: 3))
+        XCTAssertEqual(place?.text, "3.00000, 2.00000 (±6 m)")
+        XCTAssertNotNil(place?.mapLink)
+    }
+
+    func testFindsNorthFromTheCompass() throws {
+        var estimate = NorthEstimate()
+        for step in 0..<30 {
+            let heading = Float(step) * 0.2
+            let bearing = heading + .pi / 2
+            estimate.add(forward: [sin(heading), 0, -cos(heading)], north: cos(bearing), east: sin(bearing))
+        }
+        XCTAssertEqual(try XCTUnwrap(estimate.degrees), 90, accuracy: 0.1)
+
+        var disturbed = NorthEstimate()
+        for step in 0..<30 { disturbed.add(forward: [0, 0, -1], north: cos(Float(step)), east: sin(Float(step))) }
+        XCTAssertNil(disturbed.degrees)
     }
 
     func testExportZipsTheScan() async throws {
@@ -479,7 +510,8 @@ final class CaptureTests: XCTestCase {
                 alignment: "horizontal", classification: "floor", width: 1, length: 1, transform: [])
             let file = ScanFile(
                 name: new.name, device: "iPhone", frames: Array(repeating: frame, count: photos),
-                planes: Array(repeating: plane, count: planes))
+                planes: Array(repeating: plane, count: planes),
+                location: ScanFile.Place(latitude: 48.8584, longitude: 2.2945, altitude: nil, accuracy: 5, x: 0, z: 0))
             try JSONEncoder().encode(file).write(to: new.folder.appending(path: "scan.json"))
         }
         library.reload()

@@ -128,7 +128,7 @@ def repack(uvs: np.ndarray, which: np.ndarray, textures: list[np.ndarray], limit
     return moved, atlas
 
 
-def write(obj: Path, path: Path, origin: np.ndarray, studs_per_metre: float,
+def write(obj: Path, path: Path, placement: np.ndarray, studs_per_metre: float,
           triangles_per_mesh: int, texture_size: int) -> int:
     corners, uvs, which, textures = load_triangles(obj)
     keep = drop_floaters(corners)
@@ -137,7 +137,7 @@ def write(obj: Path, path: Path, origin: np.ndarray, studs_per_metre: float,
     corners, uvs, which = corners[keep], uvs[keep], which[keep]
 
     pieces = split(corners, min(triangles_per_mesh, MAX_TRIANGLES))
-    placed = (corners - origin) * studs_per_metre
+    placed = (corners @ placement[:3, :3].T + placement[:3, 3]) * studs_per_metre
     scene = trimesh.Scene()
     for number, faces in enumerate(pieces, start=1):
         new_uvs, atlas = repack(uvs[faces], which[faces], textures, texture_size)

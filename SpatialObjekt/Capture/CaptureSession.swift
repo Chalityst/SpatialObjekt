@@ -40,6 +40,8 @@ final class CaptureSession: NSObject, ObservableObject, ARSessionDelegate {
     private var file: ScanFile
     private var gate = CaptureGate()
     private let writer = PhotoWriter()
+    private let places = PlaceFinder()
+    private let compass = Compass()
     private var coveragePhotos: [Coverage.Photo] = []
     private let coverageQueue = DispatchQueue(label: "Coverage", qos: .utility)
     private var isUpdatingCoverage = false
@@ -79,6 +81,8 @@ final class CaptureSession: NSObject, ObservableObject, ARSessionDelegate {
             configuration.videoFormat = sharpest
         }
         session.run(configuration)
+        places.onAllowed = { [compass] in compass.start() }
+        places.start()
         UIApplication.shared.isIdleTimerDisabled = true
     }
 
@@ -113,12 +117,16 @@ final class CaptureSession: NSObject, ObservableObject, ARSessionDelegate {
 
     private func stop() {
         session.pause()
+        places.stop()
+        compass.stop()
         UIApplication.shared.isIdleTimerDisabled = false
     }
 
     private func save(completion: @escaping () -> Void = {}) {
         writer.whenIdle { [self] in
             file.planes = planes.values.map(ScanFile.Plane.init)
+            file.location = places.place
+            file.north = compass.estimate.degrees
             writer.perform { [file, folder, replacedFiles, points = cloud.points] in
                 var file = file
                 file.frames.sort { $0.file < $1.file }
@@ -164,6 +172,8 @@ final class CaptureSession: NSObject, ObservableObject, ARSessionDelegate {
         guard frame.timestamp - lastRefresh > 0.15 else { return }
         lastRefresh = frame.timestamp
         pose = camera.transform
+        places.position = tracking == nil ? camera.transform.position : nil
+        if tracking == nil { compass.compare(with: camera.transform.forward) }
         updateCoverage(frame)
         if tracking == nil, isRunning || photoCount > 0 { addPoints(frame) }
         let newHint = if let tracking {

@@ -38,7 +38,8 @@ You need a Mac with Xcode 16 or later. Intel machines stop at macOS 26 and Xcode
 The arrow finishes the scan and opens a 3D preview to turn and zoom. It measures rough depth by
 comparing overlapping photos, straightens walls and floors, and colours them from your photos. Buttons also
 show the tracked points and where each photo was taken; the full mesh comes from the PC
-tool. Share it as a `.zip` from the list, or copy it with the Files app.
+tool. If you allow location access, the app also saves the scan's GPS position and shows it in the list,
+with a button that opens it in Maps. The position is part of the shared `.zip`. Share it as a `.zip` from the list, or copy it with the Files app.
 
 ## Make the Roblox files
 
@@ -49,6 +50,10 @@ cd pc
 pixi run blockout "C:\path\to\Scan.zip"
 pixi run build "C:\path\to\Scan.zip" --quality draft
 ```
+
+If the scan has a compass direction, the map is turned so that north is -Z in Studio. To put two scans
+of the same area in one map, build the first one as usual, then build the second with
+`--beside "C:\path\to\First.zip"`. GPS is often 5 m off or more, so expect to nudge it into place.
 
 `blockout` takes seconds. `build` takes much longer, because it measures depth in every photo on the
 processor, so start with `draft`. A 48-photo test took 13 minutes in draft on a

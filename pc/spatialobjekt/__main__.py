@@ -23,6 +23,8 @@ def _arguments():
                              help="folder for the results (default: out)")
         command.add_argument("--studs-per-metre", type=float, default=STUDS_PER_METRE,
                              help="map scale (default: 3.571, real size)")
+        command.add_argument("--beside", type=Path, metavar="SCAN",
+                             help="another scan of the same area; this one is placed next to it by GPS")
     build.add_argument("--quality", choices=["draft", "normal", "high"], default="normal")
     build.add_argument("--triangles", type=int, default=100_000,
                        help="triangles in the whole map (default: 100000)")
@@ -43,11 +45,18 @@ def main() -> int:
         if not captured.frames:
             raise ScanError("This scan has no photos.")
         print(f"{captured.name}: {len(captured.frames)} photos, {len(captured.planes)} surfaces")
+        if captured.location:
+            spot = captured.location
+            print(f"Location: {spot.latitude:.5f}, {spot.longitude:.5f} (within {spot.accuracy:.0f} m)")
+        if captured.north is None:
+            print("No compass direction, so the map isn't turned to face north.")
+        beside = scan.load(options.beside, work / "beside") if options.beside else None
+        placement = captured.placement(beside)
         stem = re.sub(r"[^\w-]+", "_", captured.name).strip("_") or "scan"
         results = []
 
         parts_path = output / f"{stem}_blockout.rbxmx"
-        count = blockout.write(captured, parts_path, options.studs_per_metre)
+        count = blockout.write(captured, parts_path, options.studs_per_metre, placement)
         results.append(f"{parts_path}  ({count} parts)")
 
         if options.command == "build":
@@ -58,7 +67,7 @@ def main() -> int:
             print("Building the mesh. This is the slow part.")
             mesh = reconstruct.reconstruct(colmap, work, options.quality, options.triangles)
             mesh_path = output / f"{stem}.glb"
-            count = roblox.write(mesh, mesh_path, captured.origin(), options.studs_per_metre,
+            count = roblox.write(mesh, mesh_path, placement, options.studs_per_metre,
                                  options.triangles_per_mesh, options.texture_size)
             results.append(f"{mesh_path}  ({count} meshes)")
             shutil.copy(STUDIO_SETUP, output)

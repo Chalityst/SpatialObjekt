@@ -38,17 +38,17 @@ def _cframe(parent, position, rotation):
             ET.SubElement(node, f"R{row}{column}").text = f"{rotation[row, column]:.6f}"
 
 
-def write(scan: Scan, path: Path, studs_per_metre: float) -> int:
+def write(scan: Scan, path: Path, studs_per_metre: float, placement: np.ndarray) -> int:
     planes = [p for p in scan.planes if p.width * p.length >= MIN_AREA]
-    origin = scan.origin()
 
     root = ET.Element("roblox", version="4")
     model = ET.SubElement(root, "Item", {"class": "Model", "referent": "RBX0"})
     _property(ET.SubElement(model, "Properties"), "string", "Name", f"{scan.name} blockout")
 
     for index, plane in enumerate(planes, start=1):
-        rotation = plane.transform[:3, :3]
-        centre = plane.transform[:3, 3] - rotation[:, 1] * THICKNESS / 2 - origin
+        placed = placement @ plane.transform
+        rotation = placed[:3, :3]
+        centre = placed[:3, 3] - rotation[:, 1] * THICKNESS / 2
 
         part = ET.SubElement(model, "Item", {"class": "Part", "referent": f"RBX{index}"})
         properties = ET.SubElement(part, "Properties")

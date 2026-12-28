@@ -14,5 +14,7 @@
       "alignment": "horizontal", "classification": "floor", "width": 3, "length": 2,
       "transform": [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, -1.5, 0, 1]
     }
-  ]
+  ],
+  "location": {"latitude": 48.8584, "longitude": 2.2945, "altitude": 35.5, "accuracy": 4.5, "x": 0.5, "z": -1},
+  "north": 90
 }

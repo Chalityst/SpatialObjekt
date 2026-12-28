@@ -1,3 +1,4 @@
+import copy
 import json
 import shutil
 import xml.etree.ElementTree as ET
@@ -25,6 +26,14 @@ def test_reads_the_app_format(captured):
     assert captured.name == "Contract check"
     np.testing.assert_allclose(captured.frames[0].transform[:3, 3], [0.5, 0.25, -1])
     np.testing.assert_allclose(captured.origin(), [0.5, -1.5, -1])
+    assert (captured.location.latitude, captured.location.longitude) == (48.8584, 2.2945)
+
+
+def test_reads_scans_without_a_location(captured, tmp_path):
+    data = json.loads(FIXTURE.read_text())
+    del data["location"]
+    (captured.root / "scan.json").write_text(json.dumps(data))
+    assert scan.load(captured.root, tmp_path).location is None
 
 
 def test_reads_a_zip(captured, tmp_path):
@@ -48,6 +57,23 @@ def test_a_second_zip_replaces_the_first(tmp_path):
         assert scan.load(tmp_path / f"{name}.zip", tmp_path / "work").name == name
 
 
+def test_the_map_faces_north(captured):
+    ahead = captured.placement() @ [0.5, -1.5, -2, 1]
+    np.testing.assert_allclose(ahead, [1, 0, 0, 1], atol=1e-9)
+
+
+def test_places_scans_side_by_side(captured):
+    other = copy.deepcopy(captured)
+    other.location.latitude -= 10 / 111_320
+    other.north = 0
+    other.location.x -= 3
+    np.testing.assert_allclose(
+        captured.placement(other)[:3, 3] - captured.placement()[:3, 3], [-3, 0, -10], atol=1e-3)
+    other.north = None
+    with pytest.raises(scan.ScanError, match="side by side"):
+        captured.placement(other)
+
+
 def test_explains_unusable_scans(captured, tmp_path):
     with pytest.raises(scan.ScanError, match="at least 12"):
         poses.refine(captured, tmp_path)
@@ -59,7 +85,7 @@ def test_explains_unusable_scans(captured, tmp_path):
 
 def test_floor_part_has_its_top_at_zero(captured, tmp_path):
     path = tmp_path / "parts.rbxmx"
-    assert blockout.write(captured, path, 1 / 0.28) == 1
+    assert blockout.write(captured, path, 1 / 0.28, captured.placement()) == 1
     part = ET.parse(path).getroot().find(".//Item[@class='Part']/Properties")
     height = float(part.find("Vector3[@name='size']/Y").text)
     y = float(part.find("CoordinateFrame[@name='CFrame']/Y").text)

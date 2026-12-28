@@ -49,6 +49,9 @@ struct WorldView: View {
             .toolbarBackground(.black.opacity(0.5), for: .navigationBar)
             .toolbarBackground(.visible, for: .navigationBar)
             .toolbar {
+                if let link = scan.place?.mapLink {
+                    Link(destination: link) { Label("Open in Maps", systemImage: "map") }
+                }
                 if isExporting {
                     ProgressView()
                 } else {

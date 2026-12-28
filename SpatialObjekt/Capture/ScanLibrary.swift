@@ -7,6 +7,7 @@ struct Scan: Identifiable, Hashable {
     let photoCount: Int
     let surfaceCount: Int
     let firstPhoto: URL?
+    var place: ScanFile.Place?
 
     var id: URL { folder }
 }
@@ -51,7 +52,8 @@ final class ScanLibrary: ObservableObject {
         return Scan(
             folder: folder, name: file.name, date: date,
             photoCount: file.frames.count, surfaceCount: file.planes.count,
-            firstPhoto: file.frames.first.map { folder.appending(path: "images/\($0.file)") }
+            firstPhoto: file.frames.first.map { folder.appending(path: "images/\($0.file)") },
+            place: file.location
         )
     }
 

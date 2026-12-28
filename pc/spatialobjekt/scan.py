@@ -7,6 +7,8 @@ from pathlib import Path
 import numpy as np
 
 FORMAT_VERSION = 1
+METRES_PER_DEGREE = 111_320
+FARTHEST = 2000
 
 
 class ScanError(Exception):
@@ -35,11 +37,23 @@ class Plane:
 
 
 @dataclass
+class Place:
+    latitude: float
+    longitude: float
+    accuracy: float
+    x: float
+    z: float
+    altitude: float | None = None
+
+
+@dataclass
 class Scan:
     root: Path
     name: str
     frames: list[Frame] = field(default_factory=list)
     planes: list[Plane] = field(default_factory=list)
+    location: Place | None = None
+    north: float | None = None
 
     @property
     def images(self) -> Path:
@@ -58,6 +72,35 @@ class Scan:
         centres = np.array([f.transform[:3, 3] for f in self.frames])
         middle = (centres.min(axis=0) + centres.max(axis=0)) / 2
         return np.array([middle[0], self.floor_height(), middle[2]])
+
+    def facing(self) -> np.ndarray:
+        turn = -np.radians(self.north or 0)
+        return np.array([[np.cos(turn), 0, np.sin(turn)], [0, 1, 0], [-np.sin(turn), 0, np.cos(turn)]])
+
+    def placement(self, beside: "Scan | None" = None) -> np.ndarray:
+        placed = np.eye(4)
+        placed[:3, :3] = self.facing()
+        placed[:3, 3] = -self.facing() @ self.origin()
+        if beside is not None:
+            placed[:3, 3] += self._offset(beside)
+        return placed
+
+    def _offset(self, other: "Scan") -> np.ndarray:
+        for scan in (self, other):
+            if scan.location is None or scan.north is None:
+                raise ScanError(f"{scan.name} has no GPS position or compass direction, so the "
+                                "scans can't be placed side by side.")
+
+        def from_fix(scan):
+            fix = np.array([scan.location.x, scan.floor_height(), scan.location.z])
+            return scan.facing() @ (scan.origin() - fix)
+
+        east = (self.location.longitude - other.location.longitude + 180) % 360 - 180
+        east *= METRES_PER_DEGREE * np.cos(np.radians(other.location.latitude))
+        north = (self.location.latitude - other.location.latitude) * METRES_PER_DEGREE
+        if np.hypot(east, north) > FARTHEST:
+            raise ScanError(f"{self.name} and {other.name} are more than {FARTHEST} m apart.")
+        return np.array([east, 0, -north]) + from_fix(self) - from_fix(other)
 
 
 def _matrix(values) -> np.ndarray:
@@ -109,4 +152,8 @@ def load(path: Path, work: Path) -> Scan:
         Plane(p["alignment"], p["classification"], _matrix(p["transform"]), p["width"], p["length"])
         for p in data.get("planes", [])
     ]
-    return Scan(root, data["name"], frames, planes)
+    spot = data.get("location")
+    location = spot and Place(
+        spot["latitude"], spot["longitude"], spot["accuracy"],
+        spot["x"], spot["z"], spot.get("altitude"))
+    return Scan(root, data["name"], frames, planes, location, data.get("north"))
