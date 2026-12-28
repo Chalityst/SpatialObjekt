@@ -27,19 +27,39 @@ You need a Mac with Xcode 16 or later. Intel machines stop at macOS 26 and Xcode
 
 ## Scan
 
+Allow camera access. Location access is optional; see [GPS and direction](#gps-and-direction).
+
 - **Auto** takes a photo each time you have moved or turned enough. Pan back over an area and it
   replaces blurred photos with sharper ones and adds photos where the area is still blue.
-  **Manual** takes one per tap.
+  **Manual** takes one per tap. A scan holds up to 500 photos.
 - Blue areas still need photos. White lines are flat surfaces that will become parts.
+- The mini map shows the tracked points and your photos, and follows the phone.
 - Walk sideways around the place, once looking across and once looking down. 100 to 300 photos suit a
   room. Turning on the spot gives no depth.
 - Blank walls, glass, mirrors and moving people don't scan well.
 
-The arrow finishes the scan and opens a 3D preview to turn and zoom. It measures rough depth by
-comparing overlapping photos, straightens walls and floors, and colours them from your photos. Buttons also
-show the tracked points and where each photo was taken; the full mesh comes from the PC
-tool. If you allow location access, the app also saves the scan's GPS position and shows it in the list.
-The map button shows your scans and the path you walked. The position is part of the shared `.zip`. Share it as a `.zip` from the list, or copy it with the Files app.
+The arrow finishes the scan. The app also saves after the first photo, every 20 photos, and when you
+switch to another app, so a crash doesn't lose the whole scan.
+
+## Preview
+
+A finished scan opens as a 3D preview to turn and zoom. The phone measures rough depth by comparing
+overlapping photos, straightens walls and floors, and colours them from your photos. Buttons show or
+hide the surfaces, the tracked points and the place each photo was taken. With fewer than 30 photos
+it is only a rough guess. The full mesh comes from the PC tool.
+
+Share a scan as a `.zip` from the list or the preview, or copy it with the Files app.
+
+## GPS and direction
+
+If you allow location access, each scan stores its GPS position and which way is north.
+
+- The capture screen shows the current accuracy, such as "GPS ±5 m".
+- The map button shows your scans on a satellite map, with the path you walked. The path needs a
+  steady compass reading, so indoors there may only be a pin.
+- The PC tool uses both to turn the map north and to place scans next to each other.
+
+The position is part of the shared `.zip`, so anyone you send it to can see where you scanned.
 
 ## Make the Roblox files
 
@@ -73,6 +93,14 @@ also read. Studio imports meshes, not splats, so the tool doesn't make them.
 
 A scan is a starting point. The best-playing maps usually use the blockout for floors and walls, and
 keep scanned pieces for the things that make the place recognisable.
+
+## What has been tested
+
+- The PC tool rebuilds a rendered 4 x 2.5 x 3 m room with a median error of 0.3 cm.
+- The app has been installed and opened on an iPhone XS Max. Its preview, depth and plane code are
+  tested with a rendered room.
+- Not tested yet: a full scan of a real place, GPS and compass readings on a phone, and importing the
+  results into Roblox Studio.
 
 ## Tests
 
