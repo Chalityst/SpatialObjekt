@@ -48,6 +48,7 @@ final class CaptureSession: NSObject, ObservableObject, ARSessionDelegate {
     private var hasShortenedExposure = false
     private var nextNumber = 1
     private var replacedFiles: [String] = []
+    private var planes: [UUID: ARPlaneAnchor] = [:]
 
     init(folder: URL, name: String) {
         self.folder = folder
@@ -95,8 +96,7 @@ final class CaptureSession: NSObject, ObservableObject, ARSessionDelegate {
 
     func finish(completion: @escaping () -> Void) {
         isRunning = false
-        let anchors = session.currentFrame?.anchors ?? []
-        file.planes = anchors.compactMap { $0 as? ARPlaneAnchor }.map(ScanFile.Plane.init)
+        file.planes = planes.values.map(ScanFile.Plane.init)
         stop()
         save { [self] in
             if error == nil { completion() }
@@ -164,6 +164,7 @@ final class CaptureSession: NSObject, ObservableObject, ARSessionDelegate {
         lastRefresh = frame.timestamp
         pose = camera.transform
         updateCoverage(frame)
+        if tracking == nil, isRunning || photoCount > 0 { addPoints(frame) }
         let newHint = if let tracking {
             tracking
         } else if isFull {
@@ -192,6 +193,18 @@ final class CaptureSession: NSObject, ObservableObject, ARSessionDelegate {
         let format = camera.activeFormat
         guard longest >= format.minExposureDuration, longest <= format.maxExposureDuration else { return }
         camera.activeMaxExposureDuration = longest
+    }
+
+    func session(_ session: ARSession, didAdd anchors: [ARAnchor]) {
+        for case let plane as ARPlaneAnchor in anchors { planes[plane.identifier] = plane }
+    }
+
+    func session(_ session: ARSession, didUpdate anchors: [ARAnchor]) {
+        for case let plane as ARPlaneAnchor in anchors { planes[plane.identifier] = plane }
+    }
+
+    func session(_ session: ARSession, didRemove anchors: [ARAnchor]) {
+        for anchor in anchors { planes[anchor.identifier] = nil }
     }
 
     func session(_ session: ARSession, didFailWithError error: Error) {
@@ -229,7 +242,6 @@ final class CaptureSession: NSObject, ObservableObject, ARSessionDelegate {
         let pose = frame.camera.transform
         let blur = gate.blur
         gate.photoTaken(at: pose)
-        addPoints(frame)
         coveragePhotos.removeAll { $0.id == old }
 
         writer.write(frame.capturedImage, to: folder.appending(path: "images/\(name)")) { [self] result in

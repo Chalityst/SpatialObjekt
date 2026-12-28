@@ -228,6 +228,51 @@ final class CaptureTests: XCTestCase {
         XCTAssertEqual(left[middle + Int(0.35 * Double(behind.width)) * 4 + 3], 255)
     }
 
+    private func reliefFrame(turn: Float = 0) -> ScanFile.Frame {
+        ScanFile.Frame(
+            file: "1.jpg", width: 400, height: 300, fx: 400, fy: 400, cx: 200, cy: 150, time: 0,
+            transform: pose(turn: turn).values)
+    }
+
+    func testMakesASurfaceWithoutPlanesOrPoints() throws {
+        let relief = try XCTUnwrap(PhotoRelief.make(frames: [reliefFrame()], planes: [], points: []).first)
+        XCTAssertEqual(relief.triangles.count, PhotoRelief.columns * PhotoRelief.rows * 6)
+        let corners = relief.triangles.prefix(3).map { relief.positions[Int($0)] }
+        XCTAssertGreaterThan(simd_cross(corners[1] - corners[0], corners[2] - corners[0]).z, 0, "faces the camera")
+        XCTAssertLessThan(relief.positions[0].x, 0)
+        XCTAssertGreaterThan(relief.positions[0].y, 0)
+    }
+
+    func testReliefFollowsPointsAndLeavesPlanesAlone() throws {
+        let points = (0..<100).map { SIMD3<Float>(Float($0 % 10) * 0.2 - 0.9, Float($0 / 10) * 0.2 - 0.9, -4) }
+        let relief = try XCTUnwrap(PhotoRelief.make(frames: [reliefFrame()], planes: [], points: points).first)
+        for position in relief.positions { XCTAssertEqual(position.z, -4, accuracy: 0.01) }
+
+        var wall = simd_float4x4(simd_quatf(angle: .pi / 2, axis: [1, 0, 0]))
+        wall.columns.3 = [0, 0, -4, 1]
+        let plane = ScanFile.Plane(
+            alignment: "vertical", classification: "wall", width: 9, length: 9, transform: wall.values)
+        XCTAssertTrue(PhotoRelief.make(frames: [reliefFrame()], planes: [plane], points: points).isEmpty)
+        XCTAssertEqual(
+            PhotoRelief.make(frames: [reliefFrame(), reliefFrame()], planes: [], points: points).count, 1,
+            "the same view is only shown once")
+    }
+
+    @MainActor
+    func testPreviewIsNeverEmpty() throws {
+        for (name, findsPoints) in [("world-points-only", true), ("world-photos-only", false)] {
+            let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+            _ = try SampleRoom.photograph(into: folder, findsPlanes: false, findsPoints: findsPoints)
+            let scan = Scan(folder: folder, name: name, date: .now, photoCount: 7, surfaceCount: 0, firstPhoto: nil)
+            let world = WorldScene(folder: folder)
+            let loaded = expectation(description: name)
+            Task { await world.load(); loaded.fulfill() }
+            wait(for: [loaded], timeout: 60)
+            XCTAssertGreaterThan(world.surfaces.childNodes.count, 1)
+            try draw(name, NavigationStack { WorldView(scan: scan) }, wait: 6)
+        }
+    }
+
     @MainActor
     func testDrawsTheWorldPreview() throws {
         let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
@@ -239,18 +284,18 @@ final class CaptureTests: XCTestCase {
         let loaded = expectation(description: "loaded")
         Task { await world.load(); loaded.fulfill() }
         wait(for: [loaded], timeout: 60)
-        XCTAssertEqual(world.surfaces.childNodes.count, 4)
+        XCTAssertGreaterThanOrEqual(world.surfaces.childNodes.count, 4)
         XCTAssertFalse(world.isLoading)
         XCTAssertTrue(world.photos.childNodes.isEmpty, "photos only load when asked for")
 
         try draw("world", NavigationStack { WorldView(scan: scan) }, wait: 12)
     }
 
-    func testPointsNeedThreePhotos() {
+    func testPointsNeedSixSightings() {
         var cloud = PointCloud()
         let spot = SIMD3<Float>(1.02, 0.02, -2.02)
-        XCTAssertTrue(cloud.newPoints(in: [spot]).isEmpty)
-        XCTAssertTrue(cloud.newPoints(in: [spot, spot]).isEmpty, "one photo counts once")
+        for _ in 0..<4 { XCTAssertTrue(cloud.newPoints(in: [spot]).isEmpty) }
+        XCTAssertTrue(cloud.newPoints(in: [spot, spot]).isEmpty, "one frame counts once")
         XCTAssertEqual(cloud.newPoints(in: [spot]), [spot])
         XCTAssertTrue(cloud.newPoints(in: [spot]).isEmpty, "already there")
     }
@@ -297,7 +342,7 @@ final class CaptureTests: XCTestCase {
         Task { await world.load(); loaded.fulfill() }
         wait(for: [loaded], timeout: 60)
         print("SPEED mini map \(slowest), coverage \(coverage), preview of 512 photos \(clock.now - start)")
-        XCTAssertEqual(world.surfaces.childNodes.count, 4)
+        XCTAssertGreaterThanOrEqual(world.surfaces.childNodes.count, 4)
 
         world.showsPhotos = true
         let shown = expectation(for: NSPredicate { _, _ in world.photos.childNodes.count == 128 }, evaluatedWith: nil)

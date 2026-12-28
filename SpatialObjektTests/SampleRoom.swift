@@ -11,7 +11,9 @@ enum SampleRoom {
         var picture: UIImage
     }
 
-    static func photograph(into folder: URL, copies: Int = 1) throws -> Int {
+    static func photograph(
+        into folder: URL, copies: Int = 1, findsPlanes: Bool = true, findsPoints: Bool = true
+    ) throws -> Int {
         try FileManager.default.createDirectory(
             at: folder.appending(path: "images"), withIntermediateDirectories: true)
         let surfaces = surfaces()
@@ -62,7 +64,7 @@ enum SampleRoom {
                 file.frames.append(frame)
             }
         }
-        file.planes = surfaces.map {
+        file.planes = !findsPlanes ? [] : surfaces.map {
             ScanFile.Plane(
                 alignment: $0.alignment, classification: $0.name, width: $0.size.x, length: $0.size.y,
                 transform: $0.transform.values)
@@ -86,6 +88,7 @@ enum SampleRoom {
         for _ in 0..<80 {
             points.append(MapPoint(position: .random(in: -4...4), color: .one))
         }
+        if !findsPoints { points = [] }
         try JSONEncoder().encode(file).write(to: folder.appending(path: "scan.json"))
         try PointFile.encode(points).write(to: folder.appending(path: PointFile.name))
         return points.count

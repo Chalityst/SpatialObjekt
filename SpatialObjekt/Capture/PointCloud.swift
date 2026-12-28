@@ -3,19 +3,19 @@ import simd
 struct PointCloud {
     static let maximum = 20_000
     static let farthest: Float = 8
-    private static let photosNeeded: UInt8 = 3
+    private static let sightingsNeeded: UInt8 = 6
 
     private(set) var points: [MapPoint] = []
     private var taken: Set<SIMD3<Int32>> = []
-    private var photosPerArea: [SIMD3<Int32>: UInt8] = [:]
+    private var sightings: [SIMD3<Int32>: UInt8] = [:]
 
     mutating func newPoints(in seen: [SIMD3<Float>]) -> [SIMD3<Float>] {
         guard points.count < Self.maximum else { return [] }
         for area in Set(seen.map(Self.area)) {
-            photosPerArea[area] = min(photosPerArea[area, default: 0] + 1, Self.photosNeeded)
+            sightings[area] = min(sightings[area, default: 0] + 1, Self.sightingsNeeded)
         }
         return seen.filter {
-            photosPerArea[Self.area($0)] == Self.photosNeeded && taken.insert(Self.cell($0, 0.04)).inserted
+            sightings[Self.area($0)] == Self.sightingsNeeded && taken.insert(Self.cell($0, 0.04)).inserted
         }
     }
 
@@ -26,6 +26,7 @@ struct PointCloud {
     static func withoutStrays(_ points: [MapPoint]) -> [MapPoint] {
         var counts: [SIMD3<Int32>: Int] = [:]
         for point in points { counts[area(point.position), default: 0] += 1 }
+        let needed = points.count < 300 ? 2 : 5
         return points.filter { point in
             let middle = area(point.position)
             var near = 0
@@ -34,7 +35,7 @@ struct PointCloud {
                     for z in Int32(-1)...1 { near += counts[middle &+ SIMD3(x, y, z)] ?? 0 }
                 }
             }
-            return near >= 5
+            return near >= needed
         }
     }
 

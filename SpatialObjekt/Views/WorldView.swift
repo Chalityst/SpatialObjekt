@@ -2,6 +2,8 @@ import SceneKit
 import SwiftUI
 
 struct WorldView: View {
+    private static let fewPhotos = 30
+
     let scan: Scan
 
     @StateObject private var world: WorldScene
@@ -32,7 +34,11 @@ struct WorldView: View {
                         layer("Points", "sparkles", $world.showsPoints)
                         layer("Photos", "photo.on.rectangle", $world.showsPhotos)
                     }
-                    Text("Quick preview. The full 3D mesh is made on your computer.")
+                    Text(scan.photoCount < Self.fewPhotos
+                        ? "Only \(scan.photoCount) photos, so this is a rough guess. Walk around and take 100 or more."
+                        : "Quick preview. The full 3D mesh is made on your computer.")
+                        .multilineTextAlignment(.center)
+                        .padding(.horizontal)
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                 }
@@ -135,12 +141,15 @@ final class WorldScene: ObservableObject {
         hasLoaded = true
         defer { isLoading = false }
         let folder = folder
-        let (file, tracked) = await Task.detached { () -> (ScanFile?, [MapPoint]) in
+        let (file, tracked, reliefs) = await Task.detached { () -> (ScanFile?, [MapPoint], [PhotoRelief]) in
             let file = (try? Data(contentsOf: folder.appending(path: "scan.json")))
                 .flatMap { try? JSONDecoder().decode(ScanFile.self, from: $0) }
             let points = (try? Data(contentsOf: folder.appending(path: PointFile.name))).map(PointFile.decode)
-            let clean = PointCloud.off(file?.planes ?? [], PointCloud.withoutStrays(points ?? []))
-            return (file, clean)
+            let steady = PointCloud.withoutStrays(points ?? [])
+            let planes = file?.planes ?? []
+            let reliefs = PhotoRelief.make(
+                frames: file?.frames ?? [], planes: planes, points: steady.map(\.position))
+            return (file, PointCloud.off(planes, steady), reliefs)
         }.value
         guard let file else { return }
 
@@ -152,7 +161,8 @@ final class WorldScene: ObservableObject {
             .prefix(Self.mostSurfaces)
         aim(at: tracked.map(\.position)
             + frames.compactMap { simd_float4x4(values: $0.transform)?.position }
-            + planes.flatMap(Self.corners(of:)))
+            + planes.flatMap(Self.corners(of:))
+            + reliefs.flatMap { relief in relief.triangles.map { relief.positions[Int($0)] } })
 
         let painter = PlanePainter(folder: folder, frames: frames, planes: file.planes)
         await withTaskGroup(of: (ScanFile.Plane, CGImage?).self) { group in
@@ -167,7 +177,28 @@ final class WorldScene: ObservableObject {
                 startNext()
             }
         }
+        for relief in reliefs where !Task.isCancelled {
+            let url = folder.appending(path: "images/\(relief.file)")
+            let picture = await Task.detached(priority: .userInitiated) { PlanePainter.shrunk(url, side: 640) }.value
+            if let picture { surfaces.addChildNode(Self.sheet(relief, picture)) }
+        }
         if Task.isCancelled { startOver() }
+    }
+
+    static func sheet(_ relief: PhotoRelief, _ picture: CGImage) -> SCNNode {
+        let geometry = SCNGeometry(
+            sources: [
+                SCNGeometrySource(vertices: relief.positions.map { SCNVector3($0) }),
+                SCNGeometrySource(textureCoordinates: relief.textureSpots.map {
+                    CGPoint(x: CGFloat($0.x), y: CGFloat($0.y))
+                }),
+            ],
+            elements: [SCNGeometryElement(indices: relief.triangles, primitiveType: .triangles)])
+        let material = SCNMaterial()
+        material.lightingModel = .constant
+        material.diffuse.contents = picture
+        geometry.materials = [material]
+        return SCNNode(geometry: geometry)
     }
 
     func loadPhotos() {
@@ -212,8 +243,17 @@ final class WorldScene: ObservableObject {
         let (x, y, z) = (range(0), range(1), range(2))
         middle = [(x.low + x.high) / 2, (y.low + y.high) / 2, (z.low + z.high) / 2]
         let radius = max(0.5, simd_length(SIMD3(x.high - x.low, y.high - y.low, z.high - z.low)) / 2)
-        camera.simdPosition = middle + simd_normalize(SIMD3(0.55, 0.75, 0.8)) * radius * 3.7
+        camera.simdPosition = middle + viewSide() * radius * 3.7
         camera.simdLook(at: middle)
+    }
+
+    private func viewSide() -> SIMD3<Float> {
+        var ahead = SIMD3<Float>.zero
+        for frame in frames { ahead += simd_float4x4(values: frame.transform)?.forward ?? .zero }
+        ahead /= Float(max(frames.count, 1))
+        ahead.y = 0
+        guard simd_length(ahead) > 0.35 else { return simd_normalize(SIMD3(0.55, 0.75, 0.8)) }
+        return simd_normalize(-simd_normalize(ahead) + [0, 0.45, 0])
     }
 
     static func surface(_ plane: ScanFile.Plane, _ picture: CGImage) -> SCNNode? {
