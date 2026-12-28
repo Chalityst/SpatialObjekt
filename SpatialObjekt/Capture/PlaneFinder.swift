@@ -23,7 +23,7 @@ enum PlaneFinder {
     static func find(in points: [SIMD3<Float>], eyes: [SIMD3<Float>]) -> [ScanFile.Plane] {
         guard points.count >= 60, !eyes.isEmpty else { return [] }
         let eye = eyes.reduce(.zero, +) / Float(eyes.count)
-        let enough = max(25, points.count / 40)
+        let enough = max(25, points.count / 100)
         var left = points
         var walls: [Wall] = []
         var levels: [Level] = []
@@ -31,11 +31,11 @@ enum PlaneFinder {
             let level = bestLevel(left, enough)
             let wall = bestWall(left, enough)
             if let level, level.points.count >= wall?.count ?? 0 {
-                left.removeAll { abs($0.y - level.height) < thickness * 2.4 }
+                left.removeAll { abs($0.y - level.height) < thickness * 4 }
                 if isFilled(level.points.map { [$0.x, $0.z] }) { levels.append(level) }
             } else if let wall {
                 let near = left.filter { abs(simd_dot($0, wall.normal) - wall.offset) < thickness }
-                left.removeAll { abs(simd_dot($0, wall.normal) - wall.offset) < thickness * 2.4 }
+                left.removeAll { abs(simd_dot($0, wall.normal) - wall.offset) < thickness * 4 }
                 if let wall = measured(near, eye) { walls.append(wall) }
             } else {
                 break

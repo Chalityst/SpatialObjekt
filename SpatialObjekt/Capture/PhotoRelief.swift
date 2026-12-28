@@ -3,6 +3,7 @@ import simd
 struct PhotoRelief {
     static let columns = 48
     static let rows = 36
+    private static let smallestPiece = 40
     private static let unknownDepth: Float = 2.5
 
     var file: String
@@ -28,13 +29,13 @@ struct PhotoRelief {
         var toPlane: simd_float4x4
         var half: SIMD2<Float>
 
-        func depth(from eye: SIMD3<Float>, along ray: SIMD3<Float>) -> Float? {
+        func depth(from eye: SIMD3<Float>, along ray: SIMD3<Float>, margin: Float = 0) -> Float? {
             let start = toPlane * SIMD4(eye, 1)
             let step = toPlane * SIMD4(ray, 0)
             guard abs(step.y) > 0.05 else { return nil }
             let depth = -start.y / step.y
             let hit = start + step * depth
-            guard depth > 0.1, abs(hit.x) < half.x, abs(hit.z) < half.y else { return nil }
+            guard depth > 0.1, abs(hit.x) < half.x + margin, abs(hit.z) < half.y + margin else { return nil }
             return depth
         }
     }
@@ -72,7 +73,12 @@ struct PhotoRelief {
                         ?? depth(at: pixel, from: known, width: view.size.x)
                     let flat = flats.compactMap { $0.depth(from: view.position, along: ray) }.min()
                     let isFlat = flat.map { near == nil || near!.depth > $0 * (measured == nil ? 0.8 : 0.9) } ?? false
-                    let distance = isFlat ? flat! : near?.depth ?? unknownDepth / simd_length(ray)
+                    let snapped = near.flatMap { near in
+                        flats.compactMap { $0.depth(from: view.position, along: ray, margin: 1.5) }
+                            .filter { abs($0 / near.depth - 1) < 0.12 }
+                            .min { abs($0 - near.depth) < abs($1 - near.depth) }
+                    }
+                    let distance = isFlat ? flat! : snapped ?? near?.depth ?? unknownDepth / simd_length(ray)
                     let position = view.position + ray * distance
                     sheet.depths.append(distance)
                     positions.append(position)
@@ -115,17 +121,44 @@ struct PhotoRelief {
     }
 
     private static func triangles(depths: [Float], needed: [Bool]) -> [Int32] {
-        var result: [Int32] = []
+        var isKept = [Bool](repeating: false, count: columns * rows)
         for row in 0..<rows {
             for column in 0..<columns {
-                let a = row * (columns + 1) + column
-                let corners = [a, a + 1, a + columns + 1, a + columns + 2]
-                let near = corners.map { depths[$0] }.min()!
-                let far = corners.map { depths[$0] }.max()!
-                guard corners.contains(where: { needed[$0] }), far < near * 1.25 else { continue }
-                result += [corners[0], corners[2], corners[1], corners[1], corners[2], corners[3]].map(Int32.init)
+                let around = corners(row, column)
+                let near = around.map { depths[$0] }.min()!
+                let far = around.map { depths[$0] }.max()!
+                isKept[row * columns + column] = around.contains { needed[$0] } && far < near * 1.12
             }
         }
-        return result
+        return pieces(isKept).filter { $0.count >= smallestPiece }.flatMap { $0 }.flatMap { cell in
+            let corner = corners(cell / columns, cell % columns)
+            return [corner[0], corner[2], corner[1], corner[1], corner[2], corner[3]].map(Int32.init)
+        }
+    }
+
+    private static func corners(_ row: Int, _ column: Int) -> [Int] {
+        let first = row * (columns + 1) + column
+        return [first, first + 1, first + columns + 1, first + columns + 2]
+    }
+
+    private static func pieces(_ isKept: [Bool]) -> [[Int]] {
+        var isWaiting = isKept
+        var pieces: [[Int]] = []
+        for start in isKept.indices where isWaiting[start] {
+            isWaiting[start] = false
+            var piece = [start]
+            var next = 0
+            while next < piece.count {
+                let cell = piece[next], row = cell / columns, column = cell % columns
+                next += 1
+                for (r, c) in [(row - 1, column), (row + 1, column), (row, column - 1), (row, column + 1)]
+                where r >= 0 && r < rows && c >= 0 && c < columns && isWaiting[r * columns + c] {
+                    isWaiting[r * columns + c] = false
+                    piece.append(r * columns + c)
+                }
+            }
+            pieces.append(piece)
+        }
+        return pieces
     }
 }

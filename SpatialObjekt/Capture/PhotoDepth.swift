@@ -52,8 +52,8 @@ enum PhotoDepth {
         for frame in frames {
             guard let pose = simd_float4x4(values: frame.transform) else { continue }
             let isNew = chosen.allSatisfy {
-                simd_distance($0.pose.position, pose.position) > 0.4
-                    || CaptureGate.angle(from: $0.pose, to: pose) > 0.25
+                simd_distance($0.pose.position, pose.position) > 0.25
+                    || CaptureGate.angle(from: $0.pose, to: pose) > 0.2
             }
             if isNew { chosen.append((frame, pose)) }
         }
