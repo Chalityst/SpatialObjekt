@@ -92,11 +92,11 @@ final class CaptureSession: NSObject, ObservableObject, ARSessionDelegate {
     func select(_ mode: Mode) {
         self.mode = mode
         isRunning = false
+        manualRequested = false
     }
 
     func finish(completion: @escaping () -> Void) {
         isRunning = false
-        file.planes = planes.values.map(ScanFile.Plane.init)
         stop()
         save { [self] in
             if error == nil { completion() }
@@ -118,6 +118,7 @@ final class CaptureSession: NSObject, ObservableObject, ARSessionDelegate {
 
     private func save(completion: @escaping () -> Void = {}) {
         writer.whenIdle { [self] in
+            file.planes = planes.values.map(ScanFile.Plane.init)
             writer.perform { [file, folder, replacedFiles, points = cloud.points] in
                 var file = file
                 file.frames.sort { $0.file < $1.file }
@@ -216,6 +217,7 @@ final class CaptureSession: NSObject, ObservableObject, ARSessionDelegate {
 
     func sessionWasInterrupted(_ session: ARSession) {
         isRunning = false
+        if photoCount > 0 { save() }
     }
 
     func sessionShouldAttemptRelocalization(_ session: ARSession) -> Bool {
@@ -252,7 +254,7 @@ final class CaptureSession: NSObject, ObservableObject, ARSessionDelegate {
                 photoCount = file.frames.count
                 photos.append(MapPhoto(id: number, pose: pose, preview: preview))
                 coveragePhotos.append(Coverage.Photo(record, pose: pose, id: number, blur: blur))
-                if photoCount % 20 == 0 { save() }
+                if number % 20 == 1 { save() }
             case .failure(let failure):
                 isRunning = false
                 error = "Can't save the photo. \(failure.localizedDescription)"

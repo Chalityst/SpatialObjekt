@@ -39,6 +39,15 @@ def test_reads_a_zip(captured, tmp_path):
     assert not (tmp_path / "work" / "escaped.txt").exists()
 
 
+def test_a_second_zip_replaces_the_first(tmp_path):
+    for name in ("First", "Second", "First"):
+        data = json.loads(FIXTURE.read_text()) | {"name": name}
+        with zipfile.ZipFile(tmp_path / f"{name}.zip", "w") as z:
+            z.writestr(f"{name}/scan.json", json.dumps(data))
+            z.writestr(f"{name}/images/00001.jpg", b"")
+        assert scan.load(tmp_path / f"{name}.zip", tmp_path / "work").name == name
+
+
 def test_explains_unusable_scans(captured, tmp_path):
     with pytest.raises(scan.ScanError, match="at least 12"):
         poses.refine(captured, tmp_path)

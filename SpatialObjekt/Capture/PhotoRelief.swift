@@ -72,11 +72,19 @@ struct PhotoRelief {
                     let near = measured.map { (depth: $0, gap: Float(0)) }
                         ?? depth(at: pixel, from: known, width: view.size.x)
                     let flat = flats.compactMap { $0.depth(from: view.position, along: ray) }.min()
-                    let isFlat = flat.map { near == nil || near!.depth > $0 * (measured == nil ? 0.8 : 0.9) } ?? false
-                    let snapped = near.flatMap { near in
-                        flats.compactMap { $0.depth(from: view.position, along: ray, margin: 1.5) }
-                            .filter { abs($0 / near.depth - 1) < 0.12 }
-                            .min { abs($0 - near.depth) < abs($1 - near.depth) }
+                    let isFlat = flat.map { flat in
+                        guard let near else { return true }
+                        let share: Float = measured == nil ? 0.8 : 0.9
+                        return near.depth > flat * share
+                    } ?? false
+                    var snapped: Float?
+                    if let near {
+                        var least = near.depth * 0.12
+                        for flat in flats {
+                            guard let depth = flat.depth(from: view.position, along: ray, margin: 1.5) else { continue }
+                            let gap = abs(depth - near.depth)
+                            if gap < least { (snapped, least) = (depth, gap) }
+                        }
                     }
                     let distance = isFlat ? flat! : snapped ?? near?.depth ?? unknownDepth / simd_length(ray)
                     let position = view.position + ray * distance

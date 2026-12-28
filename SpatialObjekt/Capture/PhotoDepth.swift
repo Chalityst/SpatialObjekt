@@ -246,10 +246,14 @@ enum PhotoDepth {
         var total = [Float](repeating: 0, count: costs.count)
         var last = [Float](repeating: 0, count: steps)
         var next = last
-        let rows = (0..<height).map { (start: $0 * width, step: 1, count: width) }
-        let columns = (0..<width).map { (start: $0, step: width, count: height) }
-        let lines = (rows + columns).flatMap { line in
-            [line, (start: line.start + (line.count - 1) * line.step, step: -line.step, count: line.count)]
+        var lines: [(start: Int, step: Int, count: Int)] = []
+        for row in 0..<height {
+            lines.append((start: row * width, step: 1, count: width))
+            lines.append((start: row * width + width - 1, step: -1, count: width))
+        }
+        for column in 0..<width {
+            lines.append((start: column, step: width, count: height))
+            lines.append((start: (height - 1) * width + column, step: -width, count: height))
         }
         for line in lines {
             for n in 0..<line.count {

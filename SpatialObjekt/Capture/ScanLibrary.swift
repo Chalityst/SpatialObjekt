@@ -57,8 +57,10 @@ final class ScanLibrary: ObservableObject {
 
     static func export(_ scan: Scan) async throws -> URL {
         try await Task.detached {
-            let target = FileManager.default.temporaryDirectory.appending(path: "\(scan.name).zip")
-            try? FileManager.default.removeItem(at: target)
+            let temporary = FileManager.default.temporaryDirectory
+            let old = (try? FileManager.default.contentsOfDirectory(at: temporary, includingPropertiesForKeys: nil)) ?? []
+            for file in old where file.pathExtension == "zip" { try? FileManager.default.removeItem(at: file) }
+            let target = temporary.appending(path: "\(scan.name).zip")
             var coordination: NSError?
             var copy: Result<Void, Error> = .failure(CocoaError(.fileReadUnknown))
             NSFileCoordinator().coordinate(

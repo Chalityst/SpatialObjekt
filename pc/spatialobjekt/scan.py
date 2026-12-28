@@ -1,4 +1,5 @@
 import json
+import shutil
 import zipfile
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -67,7 +68,8 @@ def _matrix(values) -> np.ndarray:
 
 
 def _unzip(archive: Path, target: Path) -> Path:
-    target.mkdir(parents=True, exist_ok=True)
+    shutil.rmtree(target, ignore_errors=True)
+    target.mkdir(parents=True)
     try:
         with zipfile.ZipFile(archive) as z:
             z.extractall(target)

@@ -142,8 +142,10 @@ enum PlaneFinder {
             let ends = snapped(wall.from, wall.to, to: walls, along: wall.along)
             wall.from = ends.low
             wall.to = ends.high
-            let center = wall.normal * wall.offset + wall.along * (wall.from + wall.to) / 2
-                + [0, (wall.bottom + wall.top) / 2, 0]
+            let sideways: Float = (wall.from + wall.to) / 2
+            var center: SIMD3<Float> = wall.normal * wall.offset
+            center += wall.along * sideways
+            center.y += (wall.bottom + wall.top) / 2
             planes.append(plane(
                 "vertical", "wall", x: wall.along, normal: wall.normal, center: center,
                 size: [wall.to - wall.from, wall.top - wall.bottom]))
@@ -158,11 +160,13 @@ enum PlaneFinder {
                 across = snapped(across.low, across.high, to: walls, along: x)
                 deep = snapped(deep.low, deep.high, to: walls, along: z)
             }
-            planes.append(plane(
-                "horizontal", isFloor ? "floor" : level.height > eye.y + 0.3 ? "ceiling" : "table",
-                x: x, normal: [0, 1, 0],
-                center: x * (across.low + across.high) / 2 + z * (deep.low + deep.high) / 2 + [0, level.height, 0],
-                size: [across.high - across.low, deep.high - deep.low]))
+            let isCeiling = level.height > eye.y + 0.3
+            let kind = isFloor ? "floor" : isCeiling ? "ceiling" : "table"
+            let size = SIMD2<Float>(across.high - across.low, deep.high - deep.low)
+            var center: SIMD3<Float> = x * ((across.low + across.high) / 2)
+            center += z * ((deep.low + deep.high) / 2)
+            center.y += level.height
+            planes.append(plane("horizontal", kind, x: x, normal: [0, 1, 0], center: center, size: size))
         }
         return planes
     }

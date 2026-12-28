@@ -152,10 +152,11 @@ final class WorldScene: ObservableObject {
         let planes = file.planes.filter { $0.width * $0.length > 0.05 }
             .sorted { $0.width * $0.length > $1.width * $1.length }
             .prefix(Self.mostSurfaces)
-        aim(at: tracked.map(\.position)
-            + frames.compactMap { simd_float4x4(values: $0.transform)?.position }
-            + planes.flatMap(Self.corners(of:))
-            + reliefs.flatMap { relief in relief.triangles.map { relief.positions[Int($0)] } })
+        var places = tracked.map(\.position)
+        places += frames.compactMap { simd_float4x4(values: $0.transform)?.position }
+        for plane in planes { places += Self.corners(of: plane) }
+        for relief in reliefs { places += relief.triangles.map { relief.positions[Int($0)] } }
+        aim(at: places)
 
         await withTaskGroup(of: (ScanFile.Plane, CGImage?).self) { group in
             var waiting = planes.makeIterator()
