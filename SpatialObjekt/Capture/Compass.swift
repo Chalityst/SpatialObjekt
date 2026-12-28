@@ -39,7 +39,9 @@ final class Compass {
     func compare(with forward: SIMD3<Float>) {
         guard let motion = manager.deviceMotion,
               [.medium, .high].contains(motion.magneticField.accuracy) else { return }
-        let turn = motion.attitude.rotationMatrix
-        estimate.add(forward: forward, north: Float(-turn.m31), east: Float(turn.m32))
+        let turn = motion.attitude.rotationMatrix, down = motion.gravity
+        let isToDevice = hypot(turn.m13 + down.x, turn.m23 + down.y) <= hypot(turn.m31 + down.x, turn.m32 + down.y)
+        let back = isToDevice ? (turn.m31, turn.m32) : (turn.m13, turn.m23)
+        estimate.add(forward: forward, north: Float(-back.0), east: Float(back.1))
     }
 }
