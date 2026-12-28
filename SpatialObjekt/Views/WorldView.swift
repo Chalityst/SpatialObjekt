@@ -8,6 +8,7 @@ struct WorldView: View {
 
     @StateObject private var world: WorldScene
     @State private var isExporting = false
+    @State private var showsMap = false
     @State private var exported: ExportedFile?
     @State private var error: String?
 
@@ -49,8 +50,8 @@ struct WorldView: View {
             .toolbarBackground(.black.opacity(0.5), for: .navigationBar)
             .toolbarBackground(.visible, for: .navigationBar)
             .toolbar {
-                if let link = scan.place?.mapLink {
-                    Link(destination: link) { Label("Open in Maps", systemImage: "map") }
+                if scan.place != nil {
+                    Button("Map", systemImage: "map") { showsMap = true }
                 }
                 if isExporting {
                     ProgressView()
@@ -60,6 +61,7 @@ struct WorldView: View {
             }
             .task { await world.load() }
             .sheet(item: $exported) { ShareSheet(url: $0.url) }
+            .sheet(isPresented: $showsMap) { PlacesView(scans: [scan]) }
             .alert("Something went wrong", isPresented: .isPresent($error)) {} message: { Text(error ?? "") }
     }
 

@@ -181,7 +181,24 @@ final class CaptureTests: XCTestCase {
         }
         XCTAssertEqual(place, ScanFile.Place(latitude: 3, longitude: 2, altitude: nil, accuracy: 6, x: 1, z: 3))
         XCTAssertEqual(place?.text, "3.00000, 2.00000 (±6 m)")
-        XCTAssertNotNil(place?.mapLink)
+    }
+
+    func testPutsTheWalkOnTheMap() throws {
+        let frames = [0, 0.1, 10].map { (ahead: Float) -> ScanFile.Frame in
+            var pose = matrix_identity_float4x4
+            pose.columns.3 = [0, 0, -ahead, 1]
+            return ScanFile.Frame(
+                file: "1.jpg", width: 4, height: 3, fx: 1, fy: 1, cx: 1, cy: 1, time: 0, transform: pose.values)
+        }
+        var file = ScanFile(name: "Walk", device: "iPhone", frames: frames)
+        XCTAssertNil(ScanPath(file))
+        file.location = ScanFile.Place(latitude: 60, longitude: 20, altitude: nil, accuracy: 5, x: 0, z: 0)
+        XCTAssertEqual(ScanPath(file)?.spots.count, 0)
+        file.north = 90
+        let path = try XCTUnwrap(ScanPath(file))
+        XCTAssertEqual(path.spots.count, 2)
+        XCTAssertEqual(path.spots[1].latitude, 60, accuracy: 1e-6)
+        XCTAssertEqual(path.spots[1].longitude, 20 + 10 / 55_660, accuracy: 1e-6)
     }
 
     func testFindsNorthFromTheCompass() throws {
@@ -484,7 +501,7 @@ final class CaptureTests: XCTestCase {
 
         try draw("capture-start", photoCount: 0, isRunning: false, hint: "Tap the button, then walk slowly",
                  map: ScanMap(points: [], photos: [], pose: pose()), preview: nil, grid: nil)
-        try draw("capture-running", photoCount: 66, isRunning: true, hint: "Move slower",
+        try draw("capture-running", photoCount: 66, isRunning: true, hint: "Move slower", gps: "GPS ±5 m",
                  map: ScanMap(points: points, photos: photos, pose: pose()), preview: preview, grid: grid)
     }
 
@@ -524,14 +541,14 @@ final class CaptureTests: XCTestCase {
 
     @MainActor
     private func draw(
-        _ name: String, photoCount: Int, isRunning: Bool, hint: String?, map: ScanMap,
+        _ name: String, photoCount: Int, isRunning: Bool, hint: String?, gps: String? = nil, map: ScanMap,
         preview: UIImage?, grid: CoverageGrid?
     ) throws {
         let screen = ZStack {
             LinearGradient(colors: [.brown, .gray], startPoint: .top, endPoint: .bottom).ignoresSafeArea()
             if let grid { CoverageOverlay(grid: grid).ignoresSafeArea() }
             CaptureControls(
-                mode: .auto, isRunning: isRunning, hint: hint, photoCount: photoCount,
+                mode: .auto, isRunning: isRunning, hint: hint, gps: gps, photoCount: photoCount,
                 lastPreview: preview, map: map, select: { _ in }, shutter: {}, close: {}, finish: {})
         }
         try draw(name, screen)

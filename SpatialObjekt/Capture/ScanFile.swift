@@ -36,10 +36,6 @@ struct ScanFile: Codable, Equatable {
             let spot = String(format: "%.5f, %.5f", locale: Locale(identifier: "en_US_POSIX"), latitude, longitude)
             return "\(spot) (±\(Int(accuracy.rounded(.up))) m)"
         }
-
-        var mapLink: URL? {
-            URL(string: "https://maps.apple.com/?ll=\(latitude),\(longitude)&q=Scan")
-        }
     }
 
     var version = currentVersion

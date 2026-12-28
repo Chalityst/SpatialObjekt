@@ -32,6 +32,7 @@ final class CaptureSession: NSObject, ObservableObject, ARSessionDelegate {
     @Published private(set) var cloud = PointCloud()
     @Published private(set) var pose = matrix_identity_float4x4
     @Published private(set) var coverage = CoverageGrid()
+    @Published private(set) var gps: String?
     @Published var error: String?
 
     var viewSize = CGSize.zero
@@ -174,6 +175,8 @@ final class CaptureSession: NSObject, ObservableObject, ARSessionDelegate {
         pose = camera.transform
         places.position = tracking == nil ? camera.transform.position : nil
         if tracking == nil { compass.compare(with: camera.transform.forward) }
+        let newGPS = places.place.map { "GPS ±\(Int($0.accuracy.rounded(.up))) m" }
+        if gps != newGPS { gps = newGPS }
         updateCoverage(frame)
         if tracking == nil, isRunning || photoCount > 0 { addPoints(frame) }
         let newHint = if let tracking {

@@ -8,6 +8,7 @@ struct LibraryView: View {
     @State private var deleting: Scan?
     @State private var path: [Scan] = []
     @State private var newFolder: URL?
+    @State private var showsMap = false
 
     var body: some View {
         NavigationStack(path: $path) {
@@ -30,6 +31,11 @@ struct LibraryView: View {
                 }
             }
             .navigationTitle("SpatialObjekt")
+            .toolbar {
+                if library.scans.contains(where: { $0.place != nil }) {
+                    Button("Map", systemImage: "map") { showsMap = true }
+                }
+            }
             .navigationDestination(for: Scan.self) { WorldView(scan: $0) }
             .safeAreaInset(edge: .bottom) {
                 Button(action: startCapture) {
@@ -45,6 +51,7 @@ struct LibraryView: View {
         }
         .fullScreenCover(item: $capture, onDismiss: showResult) { CaptureView(capture: $0) }
         .sheet(item: $exported) { ShareSheet(url: $0.url) }
+        .sheet(isPresented: $showsMap) { PlacesView(scans: library.scans.filter { $0.place != nil }) }
         .confirmationDialog(
             "Delete this scan and its photos?", isPresented: .isPresent($deleting),
             titleVisibility: .visible, presenting: deleting

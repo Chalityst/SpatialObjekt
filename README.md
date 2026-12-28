@@ -38,8 +38,8 @@ You need a Mac with Xcode 16 or later. Intel machines stop at macOS 26 and Xcode
 The arrow finishes the scan and opens a 3D preview to turn and zoom. It measures rough depth by
 comparing overlapping photos, straightens walls and floors, and colours them from your photos. Buttons also
 show the tracked points and where each photo was taken; the full mesh comes from the PC
-tool. If you allow location access, the app also saves the scan's GPS position and shows it in the list,
-with a button that opens it in Maps. The position is part of the shared `.zip`. Share it as a `.zip` from the list, or copy it with the Files app.
+tool. If you allow location access, the app also saves the scan's GPS position and shows it in the list.
+The map button shows your scans and the path you walked. The position is part of the shared `.zip`. Share it as a `.zip` from the list, or copy it with the Files app.
 
 ## Make the Roblox files
 

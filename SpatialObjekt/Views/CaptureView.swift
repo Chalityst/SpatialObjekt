@@ -20,7 +20,7 @@ struct CaptureView: View {
             }
 
             CaptureControls(
-                mode: capture.mode, isRunning: capture.isRunning, hint: capture.hint,
+                mode: capture.mode, isRunning: capture.isRunning, hint: capture.hint, gps: capture.gps,
                 photoCount: capture.photoCount, lastPreview: capture.photos.last?.preview,
                 map: ScanMap(points: capture.cloud.points, photos: capture.photos, pose: capture.pose),
                 select: capture.select,
@@ -67,6 +67,7 @@ struct CaptureControls: View {
     var mode: CaptureSession.Mode
     var isRunning: Bool
     var hint: String?
+    var gps: String?
     var photoCount: Int
     var lastPreview: UIImage?
     var map: ScanMap
@@ -82,6 +83,15 @@ struct CaptureControls: View {
             HStack {
                 Button("Close", systemImage: "xmark", action: close)
                 Spacer()
+                if let gps {
+                    Label(gps, systemImage: "location.fill")
+                        .labelStyle(.titleAndIcon)
+                        .font(.footnote.monospacedDigit())
+                        .padding(.horizontal, 12)
+                        .padding(.vertical, 6)
+                        .background(.black.opacity(0.35), in: .capsule)
+                    Spacer()
+                }
                 Button("Help", systemImage: "questionmark.circle") { showsHelp = true }
             }
             .labelStyle(.iconOnly)
