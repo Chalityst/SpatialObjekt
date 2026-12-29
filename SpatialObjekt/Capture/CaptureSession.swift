@@ -192,7 +192,7 @@ final class CaptureSession: NSObject, ObservableObject, ARSessionDelegate {
             tracking
         } else if isFull {
             "Photo limit reached"
-        } else if decision == .tooFast && (isRunning || manualRequested) {
+        } else if (decision == .tooFast || gate.isOutrun) && (isRunning || manualRequested) {
             "Move slower"
         } else if depth < Self.tooClose {
             "Too close. Step back a little"
@@ -200,6 +200,8 @@ final class CaptureSession: NSObject, ObservableObject, ARSessionDelegate {
             mode == .auto ? "Tap the button, then walk slowly" : "Tap to take a photo"
         } else if mode == .auto && !isRunning && !isFull {
             "Paused. Tap the button to continue"
+        } else if isRunning, CaptureGate.isOnlyTurning(coveragePhotos) {
+            "Don't just turn. Step sideways too"
         } else if isRunning, photoCount >= 5, coverage.uncoveredShare > 0.4 {
             "Step sideways over the blue areas"
         } else {

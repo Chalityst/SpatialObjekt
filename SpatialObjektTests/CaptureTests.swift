@@ -520,6 +520,41 @@ final class CaptureTests: XCTestCase {
     }
 
     @MainActor
+    func testDrawsRealScans() throws {
+        guard let path = ProcessInfo.processInfo.environment["SCANS"] else { throw XCTSkip("no real scans given") }
+        let folders = try FileManager.default.contentsOfDirectory(
+            at: URL(filePath: path), includingPropertiesForKeys: nil)
+        for folder in folders where FileManager.default.fileExists(atPath: folder.appending(path: "scan.json").path()) {
+            let name = folder.lastPathComponent
+            let world = WorldScene(folder: folder)
+            let loaded = expectation(description: name)
+            let start = ContinuousClock.now
+            Task { await world.load(); loaded.fulfill() }
+            wait(for: [loaded], timeout: 300)
+            print("REAL \(name): \(world.surfaces.childNodes.count) parts in \(ContinuousClock.now - start)")
+            let renderer = SCNRenderer(device: MTLCreateSystemDefaultDevice())
+            renderer.scene = world.scene
+            let start3D = world.camera.simdPosition - world.middle
+            for (view, turn) in [("start", Float(0)), ("side", 0.8), ("close", 0)] {
+                let offset = simd_quatf(angle: turn, axis: [0, 1, 0]).act(start3D) * (view == "close" ? 0.4 : 1)
+                world.camera.simdPosition = world.middle + offset
+                world.camera.simdLook(at: world.middle)
+                renderer.pointOfView = world.camera
+                let size = CGSize(width: 900, height: 1200)
+                try save("real-\(name)-\(view)", renderer.snapshot(
+                    atTime: 0, with: size, antialiasingMode: .multisampling4X))
+            }
+        }
+    }
+
+    func testNoticesTurningOnTheSpot() {
+        let turning = (0..<12).map { Coverage.Photo(reliefFrame(), pose: pose(turn: Float($0) * 0.1)) }
+        let walking = (0..<12).map { Coverage.Photo(reliefFrame(), pose: pose(x: Float($0) * 0.1, turn: Float($0) * 0.1)) }
+        XCTAssertTrue(CaptureGate.isOnlyTurning(turning))
+        XCTAssertFalse(CaptureGate.isOnlyTurning(walking))
+    }
+
+    @MainActor
     func testPreviewIsNeverEmpty() throws {
         for (name, findsPoints) in [("world-points-only", true), ("world-photos-only", false)] {
             let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)

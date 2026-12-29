@@ -27,6 +27,7 @@ struct CaptureGate {
     var weakDistance: Float = 0.1
 
     private(set) var blur = Float.infinity
+    private(set) var isOutrun = false
     private(set) var lastPhoto: simd_float4x4?
     private var lastPhotoTime: TimeInterval?
     private var recentDetail: [(time: TimeInterval, detail: Float)] = []
@@ -46,6 +47,7 @@ struct CaptureGate {
         guard let lastPhoto else { return .capture }
         if let lastPhotoTime, time - lastPhotoTime < minimumInterval { return .wait }
         let progress = change(from: lastPhoto.position, lastPhoto.forward, to: pose) / (minimumChange * spacing)
+        isOutrun = progress > 4
         guard progress >= 1 else { return .wait }
         let allowed = simd_mix(sharpBlur, maximumBlur, min(progress - 1, 1))
         return blur <= allowed ? .capture : .wait
@@ -81,6 +83,13 @@ struct CaptureGate {
 
     private func change(from position: SIMD3<Float>, _ forward: SIMD3<Float>, to pose: simd_float4x4) -> Float {
         max(simd_distance(position, pose.position) / depth, Self.angle(between: forward, and: pose.forward))
+    }
+
+    static func isOnlyTurning(_ photos: [Coverage.Photo]) -> Bool {
+        let recent = photos.suffix(12)
+        guard recent.count == 12, let first = recent.first else { return false }
+        return recent.allSatisfy { simd_distance($0.position, first.position) < 0.35 }
+            && recent.contains { angle(between: $0.forward, and: first.forward) > 0.6 }
     }
 
     static func spacing(photos: Int, limit: Int) -> Float {
