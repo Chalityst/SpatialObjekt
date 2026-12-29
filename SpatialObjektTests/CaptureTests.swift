@@ -459,6 +459,47 @@ final class CaptureTests: XCTestCase {
         try save("live-mesh", picture)
     }
 
+    func testOnlyTheSharpestMomentIsKept() {
+        var gate = CaptureGate()
+        XCTAssertTrue(gate.isSharp(10, at: 0))
+        XCTAssertFalse(gate.isSharp(5, at: 0.1), "shaken")
+        XCTAssertTrue(gate.isSharp(9, at: 0.2))
+        XCTAssertFalse(gate.isSharp(5, at: 0.4))
+        XCTAssertTrue(gate.isSharp(5, at: 0.8), "a plainer place is not a shake")
+    }
+
+    func testDetailDropsWhenThePictureIsSmeared() {
+        let width = 480, height = 360
+        let sharp = (0..<(width * height)).map { UInt8(($0 % width / 5 + $0 / width / 5) % 2 * 160 + 40) }
+        let smeared = sharp.indices.map { i -> UInt8 in
+            UInt8((0..<6).reduce(0) { $0 + Int(sharp[min(i + $1, sharp.count - 1)]) } / 6)
+        }
+        let clear = PhotoWriter.detail(sharp, width: width, height: height, row: width)
+        let blurred = PhotoWriter.detail(smeared, width: width, height: height, row: width)
+        XCTAssertLessThan(blurred, clear * 0.7)
+    }
+
+    func testShutterSlowsDownOnlyInTheDark() {
+        XCTAssertEqual(CaptureSession.exposureTimescale(now: nil, sensitivity: 1), 250)
+        XCTAssertEqual(CaptureSession.exposureTimescale(now: 250, sensitivity: 0.5), 250)
+        XCTAssertEqual(CaptureSession.exposureTimescale(now: 250, sensitivity: 0.8), 100)
+        XCTAssertEqual(CaptureSession.exposureTimescale(now: 100, sensitivity: 0.5), 100)
+        XCTAssertEqual(CaptureSession.exposureTimescale(now: 100, sensitivity: 0.1), 250)
+    }
+
+    func testFarThingsAreNotTrusted() {
+        func far(_ depth: Float) -> DepthMap {
+            let frame = ScanFile.Frame(
+                file: "", width: 640, height: 480, fx: 480, fy: 480, cx: 320, cy: 240, time: 0, transform: [])
+            let count = DepthMap.width * 120
+            return DepthMap(
+                view: PhotoDepth.small(frame, pose()), height: 120,
+                depths: [Float](repeating: depth, count: count), isSure: [Bool](repeating: false, count: count))
+        }
+        XCTAssertTrue(PhotoDepth.check(far(4), against: [far(4)]).isSure.allSatisfy { $0 })
+        XCTAssertFalse(PhotoDepth.check(far(40), against: [far(40)]).isSure.contains(true), "sky")
+    }
+
     func testLiveMeshCorrectsItself() throws {
         func wall(at depth: Float) -> DepthMap {
             let frame = ScanFile.Frame(

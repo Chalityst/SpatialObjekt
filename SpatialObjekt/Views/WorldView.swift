@@ -149,7 +149,7 @@ final class WorldScene: ObservableObject {
         let folder = folder
         let built = await Task.detached(priority: .userInitiated) { Self.build(folder) }.value
         guard let built else { return }
-        let (file, tracked, reliefs, painter) = built
+        let (file, tracked, parts, reliefs, painter) = built
 
         if !tracked.isEmpty { points.addChildNode(ScanMapScene.stars(tracked[...])) }
         frames = file.frames
@@ -160,11 +160,20 @@ final class WorldScene: ObservableObject {
         var places = tracked.map(\.position)
         places += frames.compactMap { simd_float4x4(values: $0.transform)?.position }
         for plane in planes { places += Self.corners(of: plane) }
+        for part in parts { places += part.positions }
         for relief in reliefs { places += relief.triangles.map { relief.positions[Int($0)] } }
         aim(at: places)
 
+        let side = parts.count > 80 ? 480 : 640
+        for part in parts where !Task.isCancelled {
+            let url = folder.appending(path: "images/\(part.file)")
+            let picture = await Task.detached(priority: .userInitiated) { PlanePainter.shrunk(url, side: side) }.value
+            if let picture {
+                surfaces.addChildNode(Self.sheet(part.positions, part.textureSpots, part.triangles, picture))
+            }
+        }
         await withTaskGroup(of: (ScanFile.Plane, CGImage?).self) { group in
-            var waiting = planes.makeIterator()
+            var waiting = (parts.isEmpty ? Array(planes) : []).makeIterator()
             func startNext() {
                 guard !Task.isCancelled, let plane = waiting.next() else { return }
                 group.addTask(priority: .userInitiated) { (plane, painter.paint(plane)) }
@@ -178,28 +187,34 @@ final class WorldScene: ObservableObject {
         for relief in reliefs where !Task.isCancelled {
             let url = folder.appending(path: "images/\(relief.file)")
             let picture = await Task.detached(priority: .userInitiated) { PlanePainter.shrunk(url, side: 640) }.value
-            if let picture { surfaces.addChildNode(Self.sheet(relief, picture)) }
+            if let picture { surfaces.addChildNode(Self.sheet(
+                relief.positions, relief.textureSpots, relief.triangles, picture)) }
         }
         if Task.isCancelled { startOver() }
     }
 
-    static func sheet(_ relief: PhotoRelief, _ picture: CGImage) -> SCNNode {
+    static func sheet(
+        _ positions: [SIMD3<Float>], _ textureSpots: [SIMD2<Float>], _ triangles: [Int32], _ picture: CGImage
+    ) -> SCNNode {
         let geometry = SCNGeometry(
             sources: [
-                SCNGeometrySource(vertices: relief.positions.map { SCNVector3($0) }),
-                SCNGeometrySource(textureCoordinates: relief.textureSpots.map {
+                SCNGeometrySource(vertices: positions.map { SCNVector3($0) }),
+                SCNGeometrySource(textureCoordinates: textureSpots.map {
                     CGPoint(x: CGFloat($0.x), y: CGFloat($0.y))
                 }),
             ],
-            elements: [SCNGeometryElement(indices: relief.triangles, primitiveType: .triangles)])
+            elements: [SCNGeometryElement(indices: triangles, primitiveType: .triangles)])
         let material = SCNMaterial()
         material.lightingModel = .constant
         material.diffuse.contents = picture
+        material.isDoubleSided = true
         geometry.materials = [material]
         return SCNNode(geometry: geometry)
     }
 
-    private typealias Built = (file: ScanFile, points: [MapPoint], reliefs: [PhotoRelief], painter: PlanePainter)
+    private typealias Built = (
+        file: ScanFile, points: [MapPoint], parts: [WorldMesh.Part], reliefs: [PhotoRelief],
+        painter: PlanePainter)
 
     nonisolated private static func build(_ folder: URL) -> Built? {
         guard let data = try? Data(contentsOf: folder.appending(path: "scan.json")),
@@ -215,12 +230,13 @@ final class WorldScene: ObservableObject {
             to: folder.appending(path: ScanFile.surfacesName), options: .atomic)
         file.planes += measured
         let steady = PointCloud.withoutStrays(points)
-        let reliefs = PhotoRelief.make(
+        let parts = WorldMesh.make(maps: maps, frames: chosen, planes: file.planes)
+        let reliefs = !parts.isEmpty ? [] : PhotoRelief.make(
             frames: chosen, planes: file.planes, points: steady.map(\.position), maps: maps)
         let painter = PlanePainter(
             folder: folder, frames: chosen.count < PhotoDepth.mostPhotos ? chosen : file.frames,
             planes: file.planes, maps: maps)
-        return (file, PointCloud.off(file.planes, steady), reliefs, painter)
+        return (file, PointCloud.off(file.planes, steady), parts, reliefs, painter)
     }
 
     func loadPhotos() {

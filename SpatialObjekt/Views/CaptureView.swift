@@ -9,11 +9,14 @@ struct CaptureView: View {
 
     var body: some View {
         ZStack {
+            Color.black.ignoresSafeArea()
             GeometryReader { proxy in
                 CameraView(session: capture.session, mesh: capture.mesh)
                     .onChange(of: proxy.size, initial: true) { capture.viewSize = proxy.size }
             }
-            .ignoresSafeArea()
+            .aspectRatio(capture.pictureShape, contentMode: .fit)
+            .padding(.top, 52)
+            .frame(maxHeight: .infinity, alignment: .top)
 
             CaptureControls(
                 mode: capture.mode, isRunning: capture.isRunning, hint: capture.hint, gps: capture.gps,

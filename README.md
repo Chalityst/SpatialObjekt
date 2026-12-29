@@ -32,6 +32,7 @@ Allow camera access. Location access is optional; see [GPS and direction](#gps-a
 - **Auto** keeps taking photos while you pan or walk, up to 3 a second, whenever the view has changed by
   about a tenth. Photos get further apart as the 500 limit comes closer. Pan back over an area and it
   replaces blurred photos with sharper ones and adds photos where the area is still blue.
+  Shaky moments are skipped, so only sharp photos are kept.
   **Manual** takes one per tap. A scan holds up to 500 photos.
 - White triangles show the 3D shape measured so far. Strong blue still needs photos. Pale blue has
   photos but no shape yet, so step sideways there. Blank walls, sky and far things may stay blue.
@@ -47,7 +48,8 @@ switch to another app, so a crash doesn't lose the whole scan.
 ## Preview
 
 A finished scan opens as a 3D preview to turn and zoom. The phone measures rough depth by comparing
-overlapping photos, straightens walls and floors, and colours them from your photos. Buttons show or
+overlapping photos, joins it into one mesh, and colours it from your photos. Sky and things more than
+10 m away are left out. Buttons show or
 hide the surfaces, the tracked points and the place each photo was taken. With fewer than 30 photos
 it is only a rough guess. The walls and floors it finds are saved with the scan, so open the preview once
 before sharing and the PC tool turns them into parts too. The full mesh comes from the PC tool.

@@ -36,10 +36,11 @@ struct DepthMap {
 }
 
 enum PhotoDepth {
-    static let mostPhotos = 64
+    static let mostPhotos = 160
     private static let steps = 64
     private static let nearest: Float = 0.4
-    private static let farthest: Float = 8
+    private static let farthest: Float = 100
+    static let trusted: Float = 10
 
     struct Picture {
         var view: Coverage.Photo
@@ -100,7 +101,7 @@ enum PhotoDepth {
     static func sources(for view: Coverage.Photo, from others: [Coverage.Photo]) -> [Int] {
         let ranked = others.enumerated().compactMap { index, other -> (index: Int, rank: Float)? in
             let distance = simd_distance(other.position, view.position)
-            guard distance > 0.06, distance < 0.8, simd_dot(other.forward, view.forward) > 0.85 else { return nil }
+            guard distance > 0.06, distance < 1.5, simd_dot(other.forward, view.forward) > 0.85 else { return nil }
             return (index, abs(distance - 0.25))
         }
         return ranked.sorted { $0.rank < $1.rank }.prefix(4).map(\.index)
@@ -116,7 +117,7 @@ enum PhotoDepth {
         }
     }
 
-    private static func parallel<T>(_ count: Int, _ work: (Int) -> T?) -> [T?] {
+    static func parallel<T>(_ count: Int, _ work: (Int) -> T?) -> [T?] {
         var results = [T?](repeating: nil, count: count)
         results.withUnsafeMutableBufferPointer { buffer in
             let buffer = UncheckedBuffer(pointer: buffer)
@@ -285,11 +286,12 @@ enum PhotoDepth {
     static func check(_ map: DepthMap, against others: [DepthMap]) -> DepthMap {
         var map = map
         let near = others.filter {
-            simd_distance($0.view.position, map.view.position) < 2
+            simd_distance($0.view.position, map.view.position) < 3
                 && simd_dot($0.view.forward, map.view.forward) > 0.3
         }
         for row in 0..<map.height {
             for column in 0..<DepthMap.width {
+                guard map.depths[row * DepthMap.width + column] < trusted else { continue }
                 let point = map.position(column: column, row: row)
                 map.isSure[row * DepthMap.width + column] = near.contains { other in
                     guard let pixel = other.view.project(point), pixel.x >= 0, pixel.y >= 0,

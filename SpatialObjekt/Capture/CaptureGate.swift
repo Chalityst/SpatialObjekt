@@ -29,6 +29,7 @@ struct CaptureGate {
     private(set) var blur = Float.infinity
     private(set) var lastPhoto: simd_float4x4?
     private var lastPhotoTime: TimeInterval?
+    private var recentDetail: [(time: TimeInterval, detail: Float)] = []
     private var previous: (pose: simd_float4x4, time: TimeInterval)?
 
     mutating func update(
@@ -48,6 +49,12 @@ struct CaptureGate {
         guard progress >= 1 else { return .wait }
         let allowed = simd_mix(sharpBlur, maximumBlur, min(progress - 1, 1))
         return blur <= allowed ? .capture : .wait
+    }
+
+    mutating func isSharp(_ detail: Float, at time: TimeInterval) -> Bool {
+        recentDetail.removeAll { time - $0.time > 0.5 }
+        recentDetail.append((time, detail))
+        return detail >= 0.85 * (recentDetail.map(\.detail).max() ?? 0)
     }
 
     func choose(

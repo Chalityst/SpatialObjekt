@@ -36,6 +36,7 @@ final class CaptureSession: NSObject, ObservableObject, ARSessionDelegate {
     @Published private(set) var pose = matrix_identity_float4x4
     @Published private(set) var coverage = CoverageGrid()
     @Published private(set) var gps: String?
+    @Published private(set) var pictureShape: CGFloat = 3 / 4
     @Published var error: String?
 
     var viewSize = CGSize.zero
@@ -51,7 +52,7 @@ final class CaptureSession: NSObject, ObservableObject, ARSessionDelegate {
     private var isUpdatingCoverage = false
     private var lastRefresh: TimeInterval = 0
     private var manualRequested = false
-    private var hasShortenedExposure = false
+    private var exposureTimescale: CMTimeScale?
     private var nextNumber = 1
     private var replacedFiles: [String] = []
     private var planes: [UUID: ARPlaneAnchor] = [:]
@@ -83,6 +84,7 @@ final class CaptureSession: NSObject, ObservableObject, ARSessionDelegate {
                 < $1.imageResolution.width * $1.imageResolution.height
         }) {
             configuration.videoFormat = sharpest
+            pictureShape = sharpest.imageResolution.height / sharpest.imageResolution.width
         }
         session.run(configuration)
         places.onAllowed = { [compass] in compass.start() }
@@ -149,7 +151,6 @@ final class CaptureSession: NSObject, ObservableObject, ARSessionDelegate {
     }
 
     func session(_ session: ARSession, didUpdate frame: ARFrame) {
-        shortenExposure()
         let camera = frame.camera
         gate.spacing = CaptureGate.spacing(photos: photoCount, limit: Self.maximumPhotos)
         let decision = gate.update(
@@ -157,9 +158,10 @@ final class CaptureSession: NSObject, ObservableObject, ARSessionDelegate {
             exposure: camera.exposureDuration, focalLength: camera.intrinsics[0][0]
         )
         let tracking = Self.hint(for: camera.trackingState)
+        let isSharp = gate.isSharp(PhotoWriter.detail(of: frame.capturedImage), at: frame.timestamp)
         let isFull = photoCount + writer.pending >= Self.maximumPhotos
 
-        if tracking == nil, !writer.isBusy, decision != .tooFast {
+        if tracking == nil, !writer.isBusy, decision != .tooFast, isSharp {
             if manualRequested, !isFull {
                 manualRequested = false
                 takePhoto(frame)
@@ -176,6 +178,7 @@ final class CaptureSession: NSObject, ObservableObject, ARSessionDelegate {
 
         guard frame.timestamp - lastRefresh > 0.15 else { return }
         lastRefresh = frame.timestamp
+        shortenExposure()
         pose = camera.transform
         places.position = tracking == nil ? camera.transform.position : nil
         if tracking == nil { compass.compare(with: camera.transform.forward) }
@@ -206,15 +209,24 @@ final class CaptureSession: NSObject, ObservableObject, ARSessionDelegate {
     }
 
     private func shortenExposure() {
-        guard !hasShortenedExposure else { return }
-        hasShortenedExposure = true
-        guard let camera = ARWorldTrackingConfiguration.configurableCaptureDeviceForPrimaryCamera,
-              (try? camera.lockForConfiguration()) != nil else { return }
-        defer { camera.unlockForConfiguration() }
-        let longest = CMTime(value: 1, timescale: 100)
+        guard let camera = ARWorldTrackingConfiguration.configurableCaptureDeviceForPrimaryCamera else { return }
         let format = camera.activeFormat
+        let timescale = Self.exposureTimescale(
+            now: exposureTimescale, sensitivity: camera.iso / format.maxISO)
+        guard timescale != exposureTimescale, (try? camera.lockForConfiguration()) != nil else { return }
+        defer { camera.unlockForConfiguration() }
+        exposureTimescale = timescale
+        let longest = CMTime(value: 1, timescale: timescale)
         guard longest >= format.minExposureDuration, longest <= format.maxExposureDuration else { return }
         camera.activeMaxExposureDuration = longest
+    }
+
+    static func exposureTimescale(now: CMTimeScale?, sensitivity: Float) -> CMTimeScale {
+        switch now {
+        case .none: 250
+        case .some(100): sensitivity < 0.2 ? 250 : 100
+        case .some: sensitivity > 0.7 ? 100 : 250
+        }
     }
 
     func session(_ session: ARSession, didAdd anchors: [ARAnchor]) {

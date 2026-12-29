@@ -1,13 +1,9 @@
 import simd
 
 struct LiveVolume {
-    static let cell: Float = 0.04
     static let side = 16
-    private static let reach: Float = 0.12
-    private static let farthest: Float = 5
     private static let mostWeight: UInt8 = 6
     private static let whole = Float(Int16.max)
-    private static let seenEnough: UInt8 = 2
     private static let padded = side + 2
 
     struct Mesh {
@@ -20,17 +16,23 @@ struct LiveVolume {
         var weights = [UInt8](repeating: 0, count: side * side * side)
     }
 
+    let cell: Float
+    let farthest: Float
+    private let reach: Float
+    private let seenEnough: UInt8
     private var blocks: [SIMD3<Int32>: Block] = [:]
 
+    init(cell: Float = 0.04, farthest: Float = 5, seenEnough: UInt8 = 2) {
+        self.cell = cell
+        self.farthest = farthest
+        self.seenEnough = seenEnough
+        reach = cell * 3
+    }
+
+    var keys: [SIMD3<Int32>] { Array(blocks.keys) }
+
     mutating func add(_ map: DepthMap, planes: [ScanFile.Plane]) -> [SIMD3<Int32>: Mesh] {
-        let depths = Self.steady(map, planes: planes)
-        var touched = seen(map, depths)
-        for key in blocks.keys where !touched.contains(key) && isInView(key, map.view) { touched.insert(key) }
-        for key in touched {
-            var block = blocks.removeValue(forKey: key) ?? Block()
-            Self.fuse(&block, key, map, depths)
-            blocks[key] = block
-        }
+        let touched = fuse(map, planes: planes)
         var changed = touched
         for key in touched {
             for x in Int32(-1)...1 {
@@ -47,7 +49,20 @@ struct LiveVolume {
         return meshes
     }
 
-    private static func steady(_ map: DepthMap, planes: [ScanFile.Plane]) -> [Float] {
+    @discardableResult
+    mutating func fuse(_ map: DepthMap, planes: [ScanFile.Plane]) -> Set<SIMD3<Int32>> {
+        let depths = steady(map, planes: planes)
+        var touched = seen(map, depths)
+        for key in blocks.keys where !touched.contains(key) && isInView(key, map.view) { touched.insert(key) }
+        for key in touched {
+            var block = blocks.removeValue(forKey: key) ?? Block()
+            fuse(&block, key, map, depths)
+            blocks[key] = block
+        }
+        return touched
+    }
+
+    private func steady(_ map: DepthMap, planes: [ScanFile.Plane]) -> [Float] {
         let width = DepthMap.width, height = map.height
         let flats = PhotoRelief.flats(planes)
         var sums = [Int32](repeating: 0, count: (width + 1) * (height + 1))
@@ -82,13 +97,13 @@ struct LiveVolume {
 
     private func seen(_ map: DepthMap, _ depths: [Float]) -> Set<SIMD3<Int32>> {
         var found: Set<SIMD3<Int32>> = []
-        let size = Self.cell * Float(Self.side)
+        let size = cell * Float(Self.side)
         for y in stride(from: 0, to: map.height, by: 2) {
             for x in stride(from: 0, to: DepthMap.width, by: 2) {
                 let depth = depths[y * DepthMap.width + x]
                 guard depth > 0 else { continue }
                 let ray = map.view.ray(at: SIMD2(Float(x) + 0.5, Float(y) + 0.5))
-                for step in [-Self.reach, 0, Self.reach] {
+                for step in [-reach, 0, reach] {
                     let point = map.view.position + ray * (depth + step)
                     found.insert(SIMD3<Int32>((point / size).rounded(.down)))
                 }
@@ -98,10 +113,10 @@ struct LiveVolume {
     }
 
     private func isInView(_ key: SIMD3<Int32>, _ view: Coverage.Photo) -> Bool {
-        let size = Self.cell * Float(Self.side)
+        let size = cell * Float(Self.side)
         let middle = (SIMD3<Float>(key) + 0.5) * size
         let radius = size * 0.87
-        guard simd_distance(middle, view.position) < Self.farthest + radius else { return false }
+        guard simd_distance(middle, view.position) < farthest + radius else { return false }
         let local = view.worldToCamera * SIMD4(middle, 1)
         let depth = -local.z
         guard depth > -radius else { return false }
@@ -112,7 +127,8 @@ struct LiveVolume {
         return abs(local.x) < depth * wide.x + margin.x && abs(local.y) < depth * wide.y + margin.y
     }
 
-    private static func fuse(_ block: inout Block, _ key: SIMD3<Int32>, _ map: DepthMap, _ depths: [Float]) {
+    private func fuse(_ block: inout Block, _ key: SIMD3<Int32>, _ map: DepthMap, _ depths: [Float]) {
+        let side = Self.side, mostWeight = Self.mostWeight, whole = Self.whole
         let view = map.view, matrix = view.worldToCamera
         let corner = SIMD3<Float>(key) * Float(side)
         let step = matrix.columns.0 * cell
@@ -156,7 +172,7 @@ struct LiveVolume {
                             let row = ((z - zs.to.lowerBound + zs.from) * side + y - ys.to.lowerBound + ys.from) * side
                             for x in xs.to {
                                 let from = row + x - xs.to.lowerBound + xs.from
-                                if block.weights[from] >= Self.seenEnough {
+                                if block.weights[from] >= seenEnough {
                                     values[(z * padded + y) * padded + x] = Float(block.distances[from])
                                 }
                             }
@@ -168,7 +184,7 @@ struct LiveVolume {
         return values
     }
 
-    private func mesh(_ key: SIMD3<Int32>) -> Mesh {
+    func mesh(_ key: SIMD3<Int32>) -> Mesh {
         let values = values(around: key)
         let n = Self.padded, steps = [1, n, n * n]
         let axes: [SIMD3<Float>] = [[1, 0, 0], [0, 1, 0], [0, 0, 1]]
@@ -181,7 +197,7 @@ struct LiveVolume {
         for i in 0..<8 {
             for bit in [1, 2, 4] where i & bit == 0 { edges.append((i, i | bit)) }
         }
-        let origin = (SIMD3<Float>(key) * Float(Self.side) - 1) * Self.cell
+        let origin = (SIMD3<Float>(key) * Float(Self.side) - 1) * cell
         var vertices = [Int32](repeating: -1, count: n * n * n)
         var result = Mesh(positions: [], triangles: [])
         var own = [Float](repeating: 0, count: 8)
@@ -210,7 +226,7 @@ struct LiveVolume {
                     }
                     vertices[at] = Int32(result.positions.count)
                     let place = SIMD3<Float>(Float(x), Float(y), Float(z)) + sum / count
-                    result.positions.append(origin + place * Self.cell)
+                    result.positions.append(origin + place * cell)
                 }
             }
         }
