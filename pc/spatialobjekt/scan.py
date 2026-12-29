@@ -130,6 +130,16 @@ def without_jumps(frames: list[Frame]) -> list[Frame]:
     return max(runs, key=len)
 
 
+def _seen_from(planes: list[Plane], kept: list[Frame], frames: list[Frame]) -> list[Plane]:
+    names = {f.file for f in kept}
+    ours = np.array([f.file in names for f in frames])
+    if ours.all():
+        return planes
+    places = np.array([f.transform[:3, 3] for f in frames])
+    return [p for p in planes
+            if ours[np.argmin(np.linalg.norm(places - p.transform[:3, 3], axis=1))]]
+
+
 def _unzip(archive: Path, target: Path) -> Path:
     shutil.rmtree(target, ignore_errors=True)
     target.mkdir(parents=True)
@@ -179,10 +189,12 @@ def _load(path: Path, work: Path) -> Scan:
     dropped = len(frames) - len(kept)
     surfaces = root / "surfaces.json"
     measured = json.loads(surfaces.read_text(encoding="utf-8")) if surfaces.exists() else []
-    planes = [
-        Plane(p["alignment"], p["classification"], _matrix(p["transform"]), p["width"], p["length"])
-        for p in ([] if dropped else data.get("planes", [])) + measured
+    found, fitted = [
+        [Plane(p["alignment"], p["classification"], _matrix(p["transform"]), p["width"], p["length"])
+         for p in listed]
+        for listed in (data.get("planes", []), measured)
     ]
+    planes = _seen_from(found, kept, frames) + fitted
     spot = data.get("location")
     location = spot and Place(
         spot["latitude"], spot["longitude"], spot["accuracy"],

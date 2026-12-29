@@ -60,7 +60,14 @@ def main() -> int:
 
         parts_path = output / f"{stem}_blockout.rbxmx"
         count = blockout.write(captured, parts_path, options.studs_per_metre, placement)
-        results.append(f"{parts_path}  ({count} parts)")
+        if count:
+            results.append(f"{parts_path}  ({count} parts)")
+        else:
+            parts_path.unlink(missing_ok=True)
+            if options.command == "blockout":
+                raise ScanError("This scan has no flat surfaces, so there are no blockout parts to "
+                                "make. Use build to make the textured mesh instead.")
+            print("This scan has no flat surfaces, so there is no blockout file.")
 
         if options.command == "build":
             from . import poses, reconstruct, roblox

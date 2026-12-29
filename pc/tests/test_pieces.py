@@ -155,3 +155,36 @@ def test_keeps_the_longest_part_of_a_scan_that_jumped():
     assert [f.file for f in kept] == [f"{i}.jpg" for i in range(10, 30)]
     ride = walk(np.arange(30) * 1.8, 0.33)
     assert len(scan.without_jumps(ride)) == 30
+
+
+def test_keeps_the_surfaces_near_the_kept_photos(tmp_path):
+    data = json.loads(FIXTURE.read_text())
+    frame, plane = data["frames"][0], data["planes"][0]
+
+    def moved(item, x):
+        transform = list(item["transform"])
+        transform[12] = x
+        return item | {"transform": transform}
+
+    folder = tmp_path / "raw"
+    (folder / "images").mkdir(parents=True)
+    places = [*np.arange(10) * 0.15, *(np.arange(20) * 0.15 + 8)]
+    data["frames"] = [moved(frame, x) | {"file": f"{i}.jpg", "time": i * 0.4} for i, x in enumerate(places)]
+    data["planes"] = [moved(plane, 0.5), moved(plane, 9)]
+    for i in range(len(places)):
+        (folder / "images" / f"{i}.jpg").touch()
+    (folder / "scan.json").write_text(json.dumps(data))
+    loaded = scan.load(folder, tmp_path)
+    assert loaded.dropped == 10
+    assert [p.transform[0, 3] for p in loaded.planes] == [9]
+
+
+def test_says_when_there_are_no_surfaces(captured, tmp_path, monkeypatch, capsys):
+    from spatialobjekt import __main__
+
+    data = json.loads(FIXTURE.read_text()) | {"planes": []}
+    (captured.root / "scan.json").write_text(json.dumps(data))
+    monkeypatch.setattr("sys.argv", ["spatialobjekt", "blockout", str(captured.root), "-o", str(tmp_path / "out")])
+    assert __main__.main() == 1
+    assert "no flat surfaces" in capsys.readouterr().err
+    assert not list((tmp_path / "out").glob("*.rbxmx"))
