@@ -9,9 +9,28 @@ struct DepthMap {
     var height: Int
     var depths: [Float]
     var isSure: [Bool]
+    var light: [UInt8] = []
 
     func position(column: Int, row: Int) -> SIMD3<Float> {
         view.point(at: SIMD2(Float(column) + 0.5, Float(row) + 0.5), depth: depths[row * Self.width + column])
+    }
+
+    func mayHide(_ point: SIMD3<Float>) -> Bool {
+        guard let pixel = view.project(point), pixel.x >= 0, pixel.y >= 0,
+              pixel.x < Float(Self.width), pixel.y < Float(height) else { return false }
+        let depth = depths[Int(pixel.y) * Self.width + Int(pixel.x)]
+        return depth < simd_dot(point - view.position, view.forward) * 0.85
+    }
+
+    func brightness(at point: SIMD3<Float>) -> Float? {
+        guard !light.isEmpty, let pixel = view.project(point) else { return nil }
+        let column = Int(pixel.x), row = Int(pixel.y)
+        guard column > 0, row > 0, column < Self.width - 1, row < height - 1 else { return nil }
+        var sum = 0
+        for y in (row - 1)...(row + 1) {
+            for x in (column - 1)...(column + 1) { sum += Int(light[y * Self.width + x]) }
+        }
+        return Float(sum) / 9
     }
 
     func sureDepth(at spot: SIMD2<Float>, reach: Int = 2, needed: Int = 5) -> Float? {
@@ -46,6 +65,27 @@ enum PhotoDepth {
         var view: Coverage.Photo
         var height: Int
         var pixels: [Float]
+        var light: [UInt8] = []
+    }
+
+    static func withoutJumps(_ frames: [ScanFile.Frame]) -> [ScanFile.Frame] {
+        let ordered = frames.sorted { $0.time < $1.time }
+        let places = ordered.map { simd_float4x4(values: $0.transform)?.position ?? .zero }
+        guard ordered.count > 10 else { return frames }
+        let steps = (1..<ordered.count).map { index -> (length: Float, speed: Float) in
+            let length = simd_distance(places[index], places[index - 1])
+            return (length, length / Float(max(ordered[index].time - ordered[index - 1].time, 0.05)))
+        }
+        var runs: [[ScanFile.Frame]] = [[ordered[0]]]
+        for index in steps.indices {
+            let around = steps[max(0, index - 5)...min(steps.count - 1, index + 5)].map(\.speed).sorted()
+            let usual = around[around.count / 2]
+            let isJump = steps[index].length > 1.5 && steps[index].speed > max(2, usual * 4)
+            if isJump { runs.append([]) }
+            runs[runs.count - 1].append(ordered[index + 1])
+        }
+        guard runs.count > 1 else { return frames }
+        return runs.max { $0.count < $1.count } ?? frames
     }
 
     static func spread(_ frames: [ScanFile.Frame]) -> [ScanFile.Frame] {
@@ -161,7 +201,7 @@ enum PhotoDepth {
         let pixels = grey.indices.map { i in
             (grey[i] - mean[i]) / (max(square[i] - mean[i] * mean[i], 0).squareRoot() + 4)
         }
-        return Picture(view: view, height: height, pixels: pixels)
+        return Picture(view: view, height: height, pixels: pixels, light: bytes)
     }
 
     private static func blurred(_ input: [Float], _ width: Int, _ height: Int, _ reach: Int) -> [Float] {
@@ -245,7 +285,8 @@ enum PhotoDepth {
             return 1 / inverseDepth(Float(k) + min(0.5, max(-0.5, shift)))
         }
         return DepthMap(
-            view: picture.view, height: height, depths: depths, isSure: [Bool](repeating: false, count: count))
+            view: picture.view, height: height, depths: depths, isSure: [Bool](repeating: false, count: count),
+            light: picture.light)
     }
 
     private static func smoothed(_ costs: [Float], _ width: Int, _ height: Int) -> [Float] {

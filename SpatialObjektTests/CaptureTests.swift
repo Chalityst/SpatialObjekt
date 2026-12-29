@@ -556,6 +556,23 @@ final class CaptureTests: XCTestCase {
         }
     }
 
+    func testDropsPhotosFromBeforeAPositionJump() {
+        func walk(_ places: [Float], every seconds: Double) -> [ScanFile.Frame] {
+            places.enumerated().map { index, place in
+                ScanFile.Frame(
+                    file: "\(index).jpg", width: 400, height: 300, fx: 400, fy: 400, cx: 200, cy: 150,
+                    time: Double(index) * seconds, transform: pose(x: place).values)
+            }
+        }
+        let first = (0..<10).map { Float($0) * 0.15 }
+        let second = (0..<20).map { Float($0) * 0.15 + 8 }
+        let kept = PhotoDepth.withoutJumps(walk(first + second, every: 0.4))
+        XCTAssertEqual(kept.count, 20)
+        XCTAssertEqual(kept.first?.file, "10.jpg")
+        let ride = walk((0..<30).map { Float($0) * 1.8 }, every: 0.33)
+        XCTAssertEqual(PhotoDepth.withoutJumps(ride).count, 30, "fast is not a jump")
+    }
+
     func testNoticesTurningOnTheSpot() {
         var turning: [Coverage.Photo] = []
         var walking: [Coverage.Photo] = []

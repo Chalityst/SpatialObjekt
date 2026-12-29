@@ -136,7 +136,7 @@ final class WorldScene: ObservableObject {
         self.folder = folder
         camera.camera = SCNCamera()
         camera.camera?.zNear = 0.05
-        camera.camera?.zFar = 200
+        camera.camera?.zFar = 2000
         photos.isHidden = true
         points.isHidden = true
         for node in [camera, surfaces, points, photos] { scene.rootNode.addChildNode(node) }
@@ -160,7 +160,7 @@ final class WorldScene: ObservableObject {
         var places = tracked.map(\.position)
         places += frames.compactMap { simd_float4x4(values: $0.transform)?.position }
         for plane in planes { places += Self.corners(of: plane) }
-        for part in parts { places += part.positions }
+        if !parts.isEmpty { places = parts.flatMap(\.positions) }
         for relief in reliefs { places += relief.triangles.map { relief.positions[Int($0)] } }
         aim(at: places)
 
@@ -169,7 +169,7 @@ final class WorldScene: ObservableObject {
             let url = folder.appending(path: "images/\(part.file)")
             let picture = await Task.detached(priority: .userInitiated) { PlanePainter.shrunk(url, side: side) }.value
             if let picture {
-                surfaces.addChildNode(Self.sheet(part.positions, part.textureSpots, part.triangles, picture))
+                surfaces.addChildNode(Self.sheet(part.positions, part.textureSpots, part.triangles, picture, gain: part.gain))
             }
         }
         await withTaskGroup(of: (ScanFile.Plane, CGImage?).self) { group in
@@ -194,7 +194,8 @@ final class WorldScene: ObservableObject {
     }
 
     static func sheet(
-        _ positions: [SIMD3<Float>], _ textureSpots: [SIMD2<Float>], _ triangles: [Int32], _ picture: CGImage
+        _ positions: [SIMD3<Float>], _ textureSpots: [SIMD2<Float>], _ triangles: [Int32], _ picture: CGImage,
+        gain: Float = 1
     ) -> SCNNode {
         let geometry = SCNGeometry(
             sources: [
@@ -207,6 +208,7 @@ final class WorldScene: ObservableObject {
         let material = SCNMaterial()
         material.lightingModel = .constant
         material.diffuse.contents = picture
+        material.diffuse.intensity = CGFloat(pow(gain, 2.2))
         material.isDoubleSided = true
         geometry.materials = [material]
         return SCNNode(geometry: geometry)
@@ -220,8 +222,10 @@ final class WorldScene: ObservableObject {
         guard let data = try? Data(contentsOf: folder.appending(path: "scan.json")),
               var file = try? JSONDecoder().decode(ScanFile.self, from: data) else { return nil }
         let points = (try? Data(contentsOf: folder.appending(path: PointFile.name))).map(PointFile.decode) ?? []
-        let chosen = PhotoDepth.spread(file.frames)
-        let maps = PhotoDepth.maps(folder: folder, frames: file.frames, for: chosen)
+        let steadyFrames = PhotoDepth.withoutJumps(file.frames)
+        if steadyFrames.count < file.frames.count { file.planes = [] }
+        let chosen = PhotoDepth.spread(steadyFrames)
+        let maps = PhotoDepth.maps(folder: folder, frames: steadyFrames, for: chosen)
         let found = PlaneFinder.find(
             in: PointCloud.off(file.planes, points).map(\.position) + PhotoDepth.points(maps),
             eyes: file.frames.compactMap { simd_float4x4(values: $0.transform)?.position })
@@ -280,12 +284,29 @@ final class WorldScene: ObservableObject {
         }
         let (x, y, z) = (range(0), range(1), range(2))
         middle = [(x.low + x.high) / 2, (y.low + y.high) / 2, (z.low + z.high) / 2]
-        let radius = max(0.5, simd_length(SIMD3(x.high - x.low, y.high - y.low, z.high - z.low)) / 2)
-        camera.simdPosition = middle + viewSide() * radius * 3.7
+        let side = viewSide(wide: x.high - x.low, deep: z.high - z.low)
+        camera.simdPosition = middle + side * Self.distance(toSee: positions, around: middle, from: side)
         camera.simdLook(at: middle)
     }
 
-    private func viewSide() -> SIMD3<Float> {
+    static func distance(
+        toSee positions: [SIMD3<Float>], around middle: SIMD3<Float>, from side: SIMD3<Float>
+    ) -> Float {
+        let right = simd_normalize(simd_cross([0, 1, 0], side))
+        let up = simd_cross(side, right)
+        let needed = positions.map { position -> Float in
+            let offset = position - middle
+            let across = abs(simd_dot(offset, right)) / 0.24
+            let upright = abs(simd_dot(offset, up)) / 0.4
+            return max(across, upright) + simd_dot(offset, side)
+        }.sorted()
+        return max(1, needed[(needed.count - 1) * 24 / 25])
+    }
+
+    private func viewSide(wide: Float, deep: Float) -> SIMD3<Float> {
+        if max(wide, deep) > 2.5 * min(wide, deep) {
+            return simd_normalize(wide > deep ? SIMD3(1, 0.8, 0.15) : SIMD3(0.15, 0.8, 1))
+        }
         var ahead = SIMD3<Float>.zero
         for frame in frames { ahead += simd_float4x4(values: frame.transform)?.forward ?? .zero }
         ahead /= Float(max(frames.count, 1))

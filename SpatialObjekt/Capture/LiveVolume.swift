@@ -2,7 +2,6 @@ import simd
 
 struct LiveVolume {
     static let side = 16
-    private static let mostWeight: UInt8 = 6
     private static let whole = Float(Int16.max)
     private static let padded = side + 2
 
@@ -20,12 +19,14 @@ struct LiveVolume {
     let farthest: Float
     private let reach: Float
     private let seenEnough: UInt8
+    private let trustsNear: Bool
     private var blocks: [SIMD3<Int32>: Block] = [:]
 
-    init(cell: Float = 0.04, farthest: Float = 5, seenEnough: UInt8 = 2) {
+    init(cell: Float = 0.04, farthest: Float = 5, seenEnough: UInt8 = 2, trustsNear: Bool = false) {
         self.cell = cell
         self.farthest = farthest
         self.seenEnough = seenEnough
+        self.trustsNear = trustsNear
         reach = cell * 3
     }
 
@@ -87,7 +88,11 @@ struct LiveVolume {
                     for flat in flats {
                         if let own = flat.depth(from: map.view.position, along: ray) { nearest = min(nearest, own) }
                     }
-                    if nearest < .infinity, depth == 0 || depth > nearest * 0.92 { depth = nearest }
+                    let isHidden = depth == 0 && map.depths[i] < nearest * 0.85
+                    let isBehind = depth > nearest * 1.25
+                    if nearest < .infinity, !isHidden, !isBehind, depth == 0 || depth > nearest * 0.92 {
+                        depth = nearest
+                    }
                 }
                 depths[i] = depth <= farthest ? depth : 0
             }
@@ -128,7 +133,7 @@ struct LiveVolume {
     }
 
     private func fuse(_ block: inout Block, _ key: SIMD3<Int32>, _ map: DepthMap, _ depths: [Float]) {
-        let side = Self.side, mostWeight = Self.mostWeight, whole = Self.whole
+        let side = Self.side, mostWeight: Float = trustsNear ? 60 : 6, whole = Self.whole
         let view = map.view, matrix = view.worldToCamera
         let corner = SIMD3<Float>(key) * Float(side)
         let step = matrix.columns.0 * cell
@@ -148,9 +153,11 @@ struct LiveVolume {
                     let i = (z * side + y) * side + x
                     let distance = min((surface - depth) / reach, 1)
                     let weight = Float(block.weights[i])
-                    let mean = (Float(block.distances[i]) * weight + distance * whole) / (weight + 1)
+                    let added: Float = trustsNear ? max(1, min(16, (40 / (surface * surface)).rounded())) : 1
+                    let sum = Float(block.distances[i]) * weight + distance * whole * added
+                    let mean = sum / (weight + added)
                     block.distances[i] = Int16(mean.rounded())
-                    block.weights[i] = min(block.weights[i] + 1, mostWeight)
+                    block.weights[i] = UInt8(min(weight + added, mostWeight))
                 }
             }
         }
