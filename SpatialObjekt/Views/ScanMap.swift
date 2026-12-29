@@ -45,7 +45,7 @@ final class ScanMapScene: NSObject, SCNSceneRendererDelegate {
     private static let fadeNearView = """
         #pragma transparent
         #pragma body
-        _output.color *= smoothstep(0.15, 0.45, length(_surface.position));
+        _output.color *= smoothstep(0.55, 0.95, length(_surface.position));
         """
 
     let scene = SCNScene()
@@ -76,10 +76,13 @@ final class ScanMapScene: NSObject, SCNSceneRendererDelegate {
         camera.simdPosition = tilt.act([0, 0, Self.viewDistance])
         phone.addChildNode(camera)
 
-        let ball = SCNSphere(radius: 0.035)
+        let ball = SCNSphere(radius: 0.05)
         ball.firstMaterial?.lightingModel = .lambert
         ball.firstMaterial?.diffuse.contents = UIColor.white
-        phone.addChildNode(SCNNode(geometry: ball))
+        ball.firstMaterial?.readsFromDepthBuffer = false
+        let dot = SCNNode(geometry: ball)
+        dot.renderingOrder = 10
+        phone.addChildNode(dot)
 
         for (type, intensity) in [(SCNLight.LightType.directional, 500.0), (.ambient, 600.0)] {
             let light = SCNNode()

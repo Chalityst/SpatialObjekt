@@ -171,7 +171,7 @@ final class CaptureTests: XCTestCase {
             UIColor.red.setFill()
             context.fill(CGRect(x: 0, y: 0, width: 12, height: 16))
         }
-        func middle(photoAhead ahead: Float) -> (red: Int, green: Int) {
+        func look(photoAhead ahead: Float) -> (dot: Int, photo: Int) {
             let map = ScanMapScene()
             var place = pose()
             place.columns.3 = [0, 0, -ahead, 1]
@@ -181,18 +181,19 @@ final class CaptureTests: XCTestCase {
             renderer.pointOfView = map.camera
             let picture = renderer.snapshot(
                 atTime: 0, with: CGSize(width: 200, height: 134), antialiasingMode: .none).cgImage!
-            var pixel = [UInt8](repeating: 0, count: 4)
+            var pixels = [UInt8](repeating: 0, count: 200 * 134 * 4)
             let context = CGContext(
-                data: &pixel, width: 1, height: 1, bitsPerComponent: 8, bytesPerRow: 4,
+                data: &pixels, width: 200, height: 134, bitsPerComponent: 8, bytesPerRow: 800,
                 space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
-            let scale = CGFloat(picture.width) / 200
-            context?.draw(picture, in: CGRect(
-                x: -100 * scale, y: -67 * scale, width: 200 * scale, height: 134 * scale))
-            return (Int(pixel[0]), Int(pixel[1]))
+            context?.draw(picture, in: CGRect(x: 0, y: 0, width: 200, height: 134))
+            let photo = stride(from: 0, to: pixels.count, by: 4).map { Int(pixels[$0]) - Int(pixels[$0 + 1]) }.max()!
+            return (Int(pixels[(67 * 200 + 100) * 4 + 1]), photo)
         }
-        let before = middle(photoAhead: 0.15), after = middle(photoAhead: -0.15)
-        XCTAssertGreaterThan(before.green, 100, "the phone is in front of a photo it has not reached")
-        XCTAssertGreaterThan(after.red, after.green + 80, "the photo is in front once the phone is through")
+        let ahead = look(photoAhead: 0.3), inside = look(photoAhead: 0), passed = look(photoAhead: -0.5)
+        for view in [ahead, inside, passed] { XCTAssertGreaterThan(view.dot, 100, "the dot is never covered") }
+        XCTAssertGreaterThan(ahead.photo, 150)
+        XCTAssertGreaterThan(inside.photo, 150)
+        XCTAssertLessThan(passed.photo, 40, "a photo fades once the phone is through")
     }
 
     func testPlaneOffsetIsFoldedIntoItsTransform() {
