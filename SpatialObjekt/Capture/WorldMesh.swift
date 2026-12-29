@@ -103,7 +103,7 @@ struct WorldMesh {
                 levels[index] = sum / weights
             }
         }
-        return levels.map { exp(min(0.5, max(-0.5, $0))) }
+        return levels.map { exp(min(0.08, max(-0.5, $0))) }
     }
 
     private static func corners(_ mesh: LiveVolume.Mesh, _ at: Int) -> [SIMD3<Float>] {

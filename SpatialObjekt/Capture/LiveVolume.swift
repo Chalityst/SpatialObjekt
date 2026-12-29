@@ -66,38 +66,58 @@ struct LiveVolume {
     private func steady(_ map: DepthMap, planes: [ScanFile.Plane]) -> [Float] {
         let width = DepthMap.width, height = map.height
         let flats = PhotoRelief.flats(planes)
+        let sure = Self.sums(map.isSure, width, height)
+        var steady = [Float](repeating: 0, count: width * height)
+        var nearest = [Float](repeating: .infinity, count: width * height)
+        for y in 0..<height {
+            for x in 0..<width {
+                let i = y * width + x
+                if map.isSure[i], Self.count(sure, x, y, 2, width, height) >= 13 { steady[i] = map.depths[i] }
+                guard !flats.isEmpty else { continue }
+                let ray = map.view.ray(at: SIMD2(Float(x) + 0.5, Float(y) + 0.5))
+                for flat in flats {
+                    if let own = flat.depth(from: map.view.position, along: ray) { nearest[i] = min(nearest[i], own) }
+                }
+            }
+        }
+        let isInFront = steady.indices.map { steady[$0] > 0 && steady[$0] < nearest[$0] * 0.85 }
+        let inFront = flats.isEmpty ? [] : Self.sums(isInFront, width, height)
+        for i in steady.indices {
+            let depth = steady[i], plane = nearest[i]
+            if plane < .infinity {
+                if depth == 0 {
+                    let isBesideObject = map.depths[i] < plane * 0.85
+                        && Self.count(inFront, i % width, i / width, 6, width, height) >= 8
+                    if !isBesideObject { steady[i] = plane }
+                } else if depth > plane * 0.92, depth < plane * 1.25 {
+                    steady[i] = plane
+                }
+            }
+            if steady[i] > farthest { steady[i] = 0 }
+        }
+        return steady
+    }
+
+    private static func sums(_ flags: [Bool], _ width: Int, _ height: Int) -> [Int32] {
         var sums = [Int32](repeating: 0, count: (width + 1) * (height + 1))
         for y in 0..<height {
             var row: Int32 = 0
             for x in 0..<width {
-                row += map.isSure[y * width + x] ? 1 : 0
+                row += flags[y * width + x] ? 1 : 0
                 sums[(y + 1) * (width + 1) + x + 1] = sums[y * (width + 1) + x + 1] + row
             }
         }
-        var depths = [Float](repeating: 0, count: width * height)
-        for y in 0..<height {
-            for x in 0..<width {
-                let left = max(0, x - 2), right = min(width, x + 3)
-                let top = max(0, y - 2) * (width + 1), bottom = min(height, y + 3) * (width + 1)
-                let count = sums[bottom + right] - sums[bottom + left] - sums[top + right] + sums[top + left]
-                let i = y * width + x
-                var depth: Float = map.isSure[i] && count >= 13 ? map.depths[i] : 0
-                if !flats.isEmpty {
-                    let ray = map.view.ray(at: SIMD2(Float(x) + 0.5, Float(y) + 0.5))
-                    var nearest = Float.infinity
-                    for flat in flats {
-                        if let own = flat.depth(from: map.view.position, along: ray) { nearest = min(nearest, own) }
-                    }
-                    let isHidden = depth == 0 && map.depths[i] < nearest * 0.85
-                    let isBehind = depth > nearest * 1.25
-                    if nearest < .infinity, !isHidden, !isBehind, depth == 0 || depth > nearest * 0.92 {
-                        depth = nearest
-                    }
-                }
-                depths[i] = depth <= farthest ? depth : 0
-            }
-        }
-        return depths
+        return sums
+    }
+
+    private static func count(
+        _ sums: [Int32], _ x: Int, _ y: Int, _ reach: Int, _ width: Int, _ height: Int
+    ) -> Int32 {
+        let left = max(0, x - reach), right = min(width, x + reach + 1)
+        let top = max(0, y - reach) * (width + 1), bottom = min(height, y + reach + 1) * (width + 1)
+        let below = sums[bottom + right] - sums[bottom + left]
+        let above = sums[top + right] - sums[top + left]
+        return below - above
     }
 
     private func seen(_ map: DepthMap, _ depths: [Float]) -> Set<SIMD3<Int32>> {
