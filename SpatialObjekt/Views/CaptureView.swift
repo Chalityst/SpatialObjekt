@@ -18,7 +18,7 @@ struct CaptureView: View {
             CaptureControls(
                 mode: capture.mode, isRunning: capture.isRunning, hint: capture.hint, gps: capture.gps,
                 photoCount: capture.photoCount, lastPreview: capture.photos.last?.preview,
-                map: ScanMap(points: capture.cloud.points, photos: capture.photos, pose: capture.pose),
+                map: ScanMap(points: capture.cloud.points, photos: capture.photos, pose: capture.pose, session: capture.session),
                 select: capture.select,
                 shutter: capture.shutter,
                 close: { capture.photoCount == 0 ? discard() : (confirmsDiscard = true) },

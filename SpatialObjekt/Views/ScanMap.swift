@@ -1,3 +1,4 @@
+import ARKit
 import os
 import SceneKit
 import SwiftUI
@@ -6,6 +7,7 @@ struct ScanMap: UIViewRepresentable {
     var points: [MapPoint]
     var photos: [MapPhoto]
     var pose: simd_float4x4
+    var session: ARSession?
 
     func makeCoordinator() -> ScanMapScene { ScanMapScene() }
 
@@ -24,6 +26,7 @@ struct ScanMap: UIViewRepresentable {
     }
 
     func updateUIView(_ view: SCNView, context: Context) {
+        context.coordinator.session = session
         context.coordinator.update(points: points, photos: photos, pose: pose)
     }
 
@@ -38,18 +41,18 @@ struct ScanMap: UIViewRepresentable {
 }
 
 final class ScanMapScene: NSObject, SCNSceneRendererDelegate {
-    private static let viewDistance: Float = 1
-    private static let viewTilt: Float = 12 * .pi / 180
+    private static let viewDistance: Float = 0.67
     private static let pointsPerNode = 1000
     private static let mostPhotos = 100
     private static let fadeNearView = """
         #pragma transparent
         #pragma body
-        _output.color *= smoothstep(0.55, 0.95, length(_surface.position));
+        _output.color *= smoothstep(0.42, 0.62, length(_surface.position));
         """
 
     let scene = SCNScene()
     let camera = SCNNode()
+    weak var session: ARSession?
 
     private let phone = SCNNode()
     private var pointCount = 0
@@ -68,15 +71,13 @@ final class ScanMapScene: NSObject, SCNSceneRendererDelegate {
     override init() {
         super.init()
         camera.camera = SCNCamera()
-        camera.camera?.fieldOfView = 58
+        camera.camera?.fieldOfView = 60
         camera.camera?.zNear = 0.05
         camera.camera?.zFar = 40
-        let tilt = simd_quatf(angle: -Self.viewTilt, axis: [1, 0, 0])
-        camera.simdOrientation = tilt
-        camera.simdPosition = tilt.act([0, 0, Self.viewDistance])
+        camera.simdPosition = [0, 0, Self.viewDistance]
         phone.addChildNode(camera)
 
-        let ball = SCNSphere(radius: 0.05)
+        let ball = SCNSphere(radius: 0.044)
         ball.firstMaterial?.lightingModel = .lambert
         ball.firstMaterial?.diffuse.contents = UIColor.white
         ball.firstMaterial?.readsFromDepthBuffer = false
@@ -152,6 +153,11 @@ final class ScanMapScene: NSObject, SCNSceneRendererDelegate {
         let step = motion.withLockUnchecked { motion in
             defer { motion.lastFrame = time }
             return (target: motion.target, elapsed: motion.lastFrame.map { time - $0 } ?? 0)
+        }
+        if let pose = session?.currentFrame?.camera.transform {
+            phone.simdPosition = pose.position
+            phone.simdOrientation = Self.direction(of: pose)
+            return
         }
         guard let target = step.target else { return }
         let share = 1 - exp(-Float(step.elapsed) / 0.12)

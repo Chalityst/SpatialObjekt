@@ -152,7 +152,7 @@ final class CaptureTests: XCTestCase {
         map.update(points: [], photos: [], pose: pose())
         XCTAssertEqual(view.projectPoint(SCNVector3(0, 0, 0)).x, 100, accuracy: 1)
         XCTAssertEqual(view.projectPoint(SCNVector3(0, 0, 0)).y, 67, accuracy: 1)
-        XCTAssertLessThan(view.projectPoint(SCNVector3(0, 0, -1)).y, 60, "ahead is up")
+        XCTAssertLessThan(view.projectPoint(SCNVector3(0, 0.3, -1)).y, 60, "higher is up")
         XCTAssertGreaterThan(view.projectPoint(SCNVector3(1, 0, 0)).x, 110)
 
         map.update(points: [], photos: [], pose: pose(x: 1))
