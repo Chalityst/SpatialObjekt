@@ -35,7 +35,8 @@ Allow camera access. Location access is optional; see [GPS and direction](#gps-a
   **Manual** takes one per tap. A scan holds up to 500 photos.
 - White triangles show the 3D shape measured so far. Strong blue still needs photos. Pale blue has
   photos but no shape yet, so step sideways there. Blank walls, sky and far things may stay blue.
-- The mini map shows the tracked points and your photos, and follows the phone.
+- The mini map follows the phone. Points and photos float where they were taken, and the phone passes
+  through them.
 - Walk sideways around the place, once looking across and once looking down. 100 to 300 photos suit a
   room. Turning on the spot gives no depth.
 - Blank walls, glass, mirrors and moving people don't scan well.

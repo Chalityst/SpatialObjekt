@@ -38,10 +38,15 @@ struct ScanMap: UIViewRepresentable {
 }
 
 final class ScanMapScene: NSObject, SCNSceneRendererDelegate {
-    private static let viewDistance: Float = 3.4
-    private static let viewTilt: Float = 60 * .pi / 180
+    private static let viewDistance: Float = 2.6
+    private static let viewTilt: Float = 28 * .pi / 180
     private static let pointsPerNode = 1000
     private static let mostPhotos = 100
+    private static let fadeNearView = """
+        #pragma transparent
+        #pragma body
+        _output.color *= smoothstep(0.4, 1.1, length(_surface.position));
+        """
 
     let scene = SCNScene()
     let camera = SCNNode()
@@ -71,13 +76,10 @@ final class ScanMapScene: NSObject, SCNSceneRendererDelegate {
         camera.simdPosition = tilt.act([0, 0, Self.viewDistance])
         phone.addChildNode(camera)
 
-        let ball = SCNSphere(radius: 0.13)
+        let ball = SCNSphere(radius: 0.08)
         ball.firstMaterial?.lightingModel = .lambert
         ball.firstMaterial?.diffuse.contents = UIColor.white
-        ball.firstMaterial?.readsFromDepthBuffer = false
-        let ballNode = SCNNode(geometry: ball)
-        ballNode.renderingOrder = 10
-        phone.addChildNode(ballNode)
+        phone.addChildNode(SCNNode(geometry: ball))
 
         for (type, intensity) in [(SCNLight.LightType.directional, 500.0), (.ambient, 600.0)] {
             let light = SCNNode()
@@ -123,7 +125,8 @@ final class ScanMapScene: NSObject, SCNSceneRendererDelegate {
     private func addStars(_ points: [MapPoint]) {
         while pointCount < points.count {
             let end = min(firstOpenPoint + Self.pointsPerNode, points.count)
-            let node = Self.stars(points[firstOpenPoint..<end])
+            let node = Self.stars(points[firstOpenPoint..<end], largest: 12)
+            node.geometry?.firstMaterial?.shaderModifiers = [.fragment: Self.fadeNearView]
             openPoints?.removeFromParentNode()
             scene.rootNode.addChildNode(node)
             pointCount = end
@@ -158,7 +161,7 @@ final class ScanMapScene: NSObject, SCNSceneRendererDelegate {
         return simd_quatf(angle: atan2(-forward.x, -forward.z), axis: [0, 1, 0])
     }
 
-    static func stars(_ points: ArraySlice<MapPoint>) -> SCNNode {
+    static func stars(_ points: ArraySlice<MapPoint>, largest: CGFloat = 6) -> SCNNode {
         let positions = SCNGeometrySource(vertices: points.map { SCNVector3($0.position) })
         let colors = points.map { point in
             SIMD3<Float>(pow(point.color.x, 2.2), pow(point.color.y, 2.2), pow(point.color.z, 2.2))
@@ -170,7 +173,7 @@ final class ScanMapScene: NSObject, SCNSceneRendererDelegate {
         let element = SCNGeometryElement(indices: Array(0..<Int32(points.count)), primitiveType: .point)
         element.pointSize = 0.036
         element.minimumPointScreenSpaceRadius = 1.5
-        element.maximumPointScreenSpaceRadius = 6
+        element.maximumPointScreenSpaceRadius = largest
         let geometry = SCNGeometry(sources: [positions, colorSource], elements: [element])
         geometry.firstMaterial?.lightingModel = .constant
         return SCNNode(geometry: geometry)
@@ -179,7 +182,10 @@ final class ScanMapScene: NSObject, SCNSceneRendererDelegate {
     private static func floating(_ photo: MapPhoto) -> SCNNode {
         let node = framed(photo.preview, width: 0.24)
         node.simdPosition = photo.pose.position
-        node.simdOrientation = heading(of: photo.pose) * simd_quatf(angle: -0.75, axis: [1, 0, 0])
+        let pitch = asin(max(-1, min(1, photo.pose.forward.y)))
+        node.simdOrientation = heading(of: photo.pose) * simd_quatf(angle: pitch, axis: [1, 0, 0])
+        node.geometry?.firstMaterial?.shaderModifiers = [.fragment: fadeNearView]
+        node.geometry?.firstMaterial?.writesToDepthBuffer = false
         return node
     }
 
