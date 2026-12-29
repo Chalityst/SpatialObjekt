@@ -148,6 +148,7 @@ final class CaptureSession: NSObject, ObservableObject, ARSessionDelegate {
     func session(_ session: ARSession, didUpdate frame: ARFrame) {
         shortenExposure()
         let camera = frame.camera
+        gate.spacing = CaptureGate.spacing(photos: photoCount, limit: Self.maximumPhotos)
         let decision = gate.update(
             pose: camera.transform, time: frame.timestamp,
             exposure: camera.exposureDuration, focalLength: camera.intrinsics[0][0]
@@ -177,6 +178,7 @@ final class CaptureSession: NSObject, ObservableObject, ARSessionDelegate {
         if tracking == nil { compass.compare(with: camera.transform.forward) }
         let newGPS = places.place.map { "GPS ±\(Int($0.accuracy.rounded(.up))) m" }
         if gps != newGPS { gps = newGPS }
+        gate.depth = Self.depth(of: frame)
         updateCoverage(frame)
         if tracking == nil, isRunning || photoCount > 0 { addPoints(frame) }
         let newHint = if let tracking {
@@ -309,6 +311,14 @@ final class CaptureSession: NSObject, ObservableObject, ARSessionDelegate {
         guard !new.isEmpty else { return }
         let colors = PhotoWriter.colors(at: new.compactMap(pixel), in: frame.capturedImage)
         cloud.add(zip(new, colors).map { MapPoint(position: $0, color: $1) })
+    }
+
+    private static func depth(of frame: ARFrame) -> Float {
+        let eye = frame.camera.transform.position, forward = frame.camera.transform.forward
+        let depths = (frame.rawFeaturePoints?.points ?? []).map { simd_dot($0 - eye, forward) }
+            .filter { $0 > 0.1 }.sorted()
+        guard depths.count >= 10 else { return CaptureGate.usualDepth }
+        return min(4, max(0.5, depths[depths.count / 2]))
     }
 
     private func updateCoverage(_ frame: ARFrame) {

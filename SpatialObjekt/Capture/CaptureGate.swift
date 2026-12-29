@@ -14,8 +14,12 @@ struct CaptureGate {
         case replace(Int)
     }
 
-    var minimumDistance: Float = 0.2
-    var minimumAngle: Float = 12 * .pi / 180
+    static let usualDepth: Float = 2
+
+    var minimumChange: Float = 4 * .pi / 180
+    var minimumInterval: TimeInterval = 0.3
+    var depth = usualDepth
+    var spacing: Float = 1
     var sharpBlur: Float = 4
     var maximumBlur: Float = 12
 
@@ -24,6 +28,7 @@ struct CaptureGate {
 
     private(set) var blur = Float.infinity
     private(set) var lastPhoto: simd_float4x4?
+    private var lastPhotoTime: TimeInterval?
     private var previous: (pose: simd_float4x4, time: TimeInterval)?
 
     mutating func update(
@@ -38,9 +43,8 @@ struct CaptureGate {
         )
         if blur > maximumBlur { return .tooFast }
         guard let lastPhoto else { return .capture }
-        let progress = max(
-            simd_distance(pose.position, lastPhoto.position) / minimumDistance,
-            Self.angle(from: lastPhoto, to: pose) / minimumAngle)
+        if let lastPhotoTime, time - lastPhotoTime < minimumInterval { return .wait }
+        let progress = change(from: lastPhoto.position, lastPhoto.forward, to: pose) / (minimumChange * spacing)
         guard progress >= 1 else { return .wait }
         let allowed = simd_mix(sharpBlur, maximumBlur, min(progress - 1, 1))
         return blur <= allowed ? .capture : .wait
@@ -51,8 +55,7 @@ struct CaptureGate {
     ) -> Choice {
         guard decision != .tooFast else { return .skip }
         let similar = photos.filter {
-            simd_distance($0.position, pose.position) < minimumDistance * 0.75
-                && Self.angle(between: $0.forward, and: pose.forward) < minimumAngle * 0.75
+            change(from: $0.position, $0.forward, to: pose) < minimumChange * spacing / 2
         }
         if let worst = similar.max(by: { $0.blur < $1.blur }), worst.blur > sharpBlur, blur < worst.blur * 0.6 {
             return .replace(worst.id)
@@ -66,6 +69,16 @@ struct CaptureGate {
 
     mutating func photoTaken(at pose: simd_float4x4) {
         lastPhoto = pose
+        lastPhotoTime = previous?.time
+    }
+
+    private func change(from position: SIMD3<Float>, _ forward: SIMD3<Float>, to pose: simd_float4x4) -> Float {
+        max(simd_distance(position, pose.position) / depth, Self.angle(between: forward, and: pose.forward))
+    }
+
+    static func spacing(photos: Int, limit: Int) -> Float {
+        let used = Float(photos) / Float(limit)
+        return 1 + max(0, used - 0.3) * 2
     }
 
     static func angle(from a: simd_float4x4, to b: simd_float4x4) -> Float {

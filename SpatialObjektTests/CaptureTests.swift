@@ -39,11 +39,24 @@ final class CaptureTests: XCTestCase {
     }
 
     func testAutoKeepsTakingPhotosWhileMoving() {
-        XCTAssertGreaterThanOrEqual(photosWhile(turning: 0, walking: 0.5, exposure: 1 / 60), 12)
-        XCTAssertGreaterThanOrEqual(photosWhile(turning: 25, walking: 0, exposure: 1 / 60), 10)
-        XCTAssertGreaterThanOrEqual(photosWhile(turning: 20, walking: 0.3, exposure: 1 / 100), 10)
+        XCTAssertGreaterThanOrEqual(photosWhile(turning: 0, walking: 0.5, exposure: 1 / 60), 20)
+        XCTAssertGreaterThanOrEqual(photosWhile(turning: 14, walking: 0, exposure: 1 / 60), 25)
+        XCTAssertGreaterThanOrEqual(photosWhile(turning: 20, walking: 0.3, exposure: 1 / 100), 25)
+        XCTAssertLessThanOrEqual(photosWhile(turning: 40, walking: 0, exposure: 1 / 100), 34, "0.3 s apart")
         XCTAssertEqual(photosWhile(turning: 0, walking: 0, exposure: 1 / 60), 1, "standing still")
         XCTAssertEqual(photosWhile(turning: 90, walking: 0, exposure: 1 / 60), 0, "far too fast")
+    }
+
+    func testCloseThingsNeedSmallerSteps() {
+        for (depth, expected) in [(Float(0.7), CaptureGate.Decision.capture), (3, .wait)] {
+            var gate = CaptureGate()
+            gate.depth = depth
+            _ = gate.update(pose: pose(), time: 0, exposure: 0.004, focalLength: 1450)
+            gate.photoTaken(at: pose())
+            XCTAssertEqual(gate.update(pose: pose(x: 0.08), time: 1, exposure: 0.004, focalLength: 1450), expected)
+        }
+        XCTAssertEqual(CaptureGate.spacing(photos: 100, limit: 500), 1)
+        XCTAssertGreaterThan(CaptureGate.spacing(photos: 450, limit: 500), 2)
     }
 
     private func arrive(blurOf blur: Float, last: simd_float4x4, now: simd_float4x4) -> (CaptureGate, CaptureGate.Decision) {
@@ -75,8 +88,9 @@ final class CaptureTests: XCTestCase {
 
     func testPansOverFinishedAreasWithoutNewPhotos() {
         let photos = [taken(1, x: 0, blur: 2), taken(2, x: 1, blur: 2)]
-        let (gate, due) = arrive(blurOf: 1, last: pose(x: 1), now: pose(x: 0.12))
-        XCTAssertEqual(gate.choose(due, pose: pose(x: 0.12), uncovered: 0, photos: photos), .skip)
+        let (gate, due) = arrive(blurOf: 1, last: pose(x: 1), now: pose(x: 0.05))
+        XCTAssertEqual(gate.choose(due, pose: pose(x: 0.05), uncovered: 0, photos: photos), .skip)
+        XCTAssertEqual(gate.choose(due, pose: pose(x: 0.12), uncovered: 0, photos: photos), .add, "new view")
         XCTAssertEqual(gate.choose(due, pose: pose(x: 0.12), uncovered: 0.5, photos: photos), .add, "weak area")
         XCTAssertEqual(gate.choose(due, pose: pose(x: 0.05), uncovered: 0.5, photos: photos), .skip, "same spot")
     }

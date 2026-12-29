@@ -29,7 +29,8 @@ You need a Mac with Xcode 16 or later. Intel machines stop at macOS 26 and Xcode
 
 Allow camera access. Location access is optional; see [GPS and direction](#gps-and-direction).
 
-- **Auto** takes a photo each time you have moved or turned enough. Pan back over an area and it
+- **Auto** keeps taking photos while you pan or walk, up to 3 a second, whenever the view has changed by
+  about a tenth. Photos get further apart as the 500 limit comes closer. Pan back over an area and it
   replaces blurred photos with sharper ones and adds photos where the area is still blue.
   **Manual** takes one per tap. A scan holds up to 500 photos.
 - Blue areas still need photos. White lines are flat surfaces that will become parts.
