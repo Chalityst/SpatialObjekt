@@ -414,21 +414,23 @@ final class CaptureTests: XCTestCase {
             ScanFile.self, from: Data(contentsOf: folder.appending(path: "scan.json")))
         let places = file.planes.compactMap { simd_float4x4(values: $0.transform)?.inverse }
         var surface = LiveSurface()
-        var errors: [Float] = []
+        var meshes: [SIMD3<Int32>: LiveVolume.Mesh] = [:]
         var times: [Duration] = []
-        let world = SCNNode()
         for frame in file.frames {
             let pose = try XCTUnwrap(simd_float4x4(values: frame.transform))
             let image = try XCTUnwrap(PlanePainter.shrunk(folder.appending(path: "images/\(frame.file)"), side: 160))
             surface.remember(try XCTUnwrap(PhotoDepth.picture(image, PhotoDepth.small(frame, pose))))
-            var reliefs: [PhotoRelief] = []
-            times.append(ContinuousClock().measure { reliefs = surface.grow(planes: []) })
-            for relief in reliefs {
-                world.addChildNode(LiveMesh.node(relief, eye: pose.position))
-                for index in Set(relief.triangles) {
-                    let point = SIMD4(relief.positions[Int(index)], 1)
-                    errors.append(places.map { abs(($0 * point).y) }.min()!)
-                }
+            var changed: [SIMD3<Int32>: LiveVolume.Mesh] = [:]
+            times.append(ContinuousClock().measure { changed = surface.grow(planes: []) })
+            meshes.merge(changed) { $1 }
+        }
+        let world = SCNNode()
+        var errors: [Float] = []
+        for mesh in meshes.values {
+            if let node = LiveMesh.node(mesh) { world.addChildNode(node) }
+            for index in Set(mesh.triangles) {
+                let point = SIMD4(mesh.positions[Int(index)], 1)
+                errors.append(places.map { abs(($0 * point).y) }.min()!)
             }
         }
         errors.sort()
@@ -455,6 +457,25 @@ final class CaptureTests: XCTestCase {
         let picture = renderer.snapshot(
             atTime: 0, with: CGSize(width: 480, height: 1000), antialiasingMode: .multisampling4X)
         try save("live-mesh", picture)
+    }
+
+    func testLiveMeshCorrectsItself() throws {
+        func wall(at depth: Float) -> DepthMap {
+            let frame = ScanFile.Frame(
+                file: "", width: 640, height: 480, fx: 480, fy: 480, cx: 320, cy: 240, time: 0, transform: [])
+            let count = DepthMap.width * 120
+            return DepthMap(
+                view: PhotoDepth.small(frame, pose()), height: 120,
+                depths: [Float](repeating: depth, count: count), isSure: [Bool](repeating: true, count: count))
+        }
+        var volume = LiveVolume()
+        var meshes: [SIMD3<Int32>: LiveVolume.Mesh] = [:]
+        func depths() -> [Float] { meshes.values.flatMap { mesh in mesh.triangles.map { -mesh.positions[Int($0)].z } } }
+        for _ in 0..<2 { meshes.merge(volume.add(wall(at: 1.2), planes: [])) { $1 } }
+        XCTAssertEqual(try XCTUnwrap(depths().max()), 1.2, accuracy: 0.01)
+        for _ in 0..<20 { meshes.merge(volume.add(wall(at: 2), planes: [])) { $1 } }
+        XCTAssertEqual(try XCTUnwrap(depths().min()), 2, accuracy: 0.02, "the wrong wall is gone")
+        XCTAssertGreaterThan(depths().count, 3000)
     }
 
     @MainActor

@@ -2,7 +2,11 @@ import SceneKit
 import UIKit
 
 final class LiveMesh {
-    private static let mostPieces = 200
+    private static let pause: TimeInterval = 0.8
+    private static let pushBack = """
+        float3 eye = (scn_node.inverseModelViewTransform * float4(0, 0, 0, 1)).xyz;
+        _geometry.position.xyz = eye + (_geometry.position.xyz - eye) * 1.015;
+        """
     private static let tintDistance: Float = 20
     private static let blue = SIMD3<Float>(0.12, 0.22, 0.9)
 
@@ -12,6 +16,8 @@ final class LiveMesh {
     private let queue = DispatchQueue(label: "LiveMesh", qos: .userInitiated)
     private var surface = LiveSurface()
     private var isMeasuring = false
+    private var lastMeasure = Date.distantPast
+    private var nodes: [SIMD3<Int32>: SCNNode] = [:]
 
     init() {
         let material = SCNMaterial()
@@ -31,16 +37,27 @@ final class LiveMesh {
         guard let image = preview.cgImage else { return }
         let state = ProcessInfo.processInfo.thermalState
         let isCool = state != .serious && state != .critical
-        let measures = isCool && !isMeasuring && pieces.childNodes.count < Self.mostPieces
-        if measures { isMeasuring = true }
+        let measures = isCool && !isMeasuring && -lastMeasure.timeIntervalSinceNow > Self.pause
+        if measures {
+            isMeasuring = true
+            lastMeasure = .now
+        }
         queue.async { [self] in
             if let picture = PhotoDepth.picture(image, PhotoDepth.small(frame, pose)) { surface.remember(picture) }
             guard measures else { return }
-            let nodes = surface.grow(planes: planes).map { Self.node($0, eye: pose.position) }
+            let changed = surface.grow(planes: planes).mapValues(Self.node)
             DispatchQueue.main.async { [self] in
                 isMeasuring = false
-                nodes.forEach(pieces.addChildNode)
+                show(changed)
             }
+        }
+    }
+
+    private func show(_ changed: [SIMD3<Int32>: SCNNode?]) {
+        for (key, node) in changed {
+            nodes[key]?.removeFromParentNode()
+            nodes[key] = node
+            if let node { pieces.addChildNode(node) }
         }
     }
 
@@ -67,12 +84,13 @@ final class LiveMesh {
         }
     }
 
-    static func node(_ relief: PhotoRelief, eye: SIMD3<Float>) -> SCNNode {
+    static func node(_ mesh: LiveVolume.Mesh) -> SCNNode? {
+        guard !mesh.triangles.isEmpty else { return nil }
+        let source = SCNGeometrySource(vertices: mesh.positions.map { SCNVector3($0) })
+        let element = SCNGeometryElement(indices: mesh.triangles, primitiveType: .triangles)
         let node = SCNNode()
-        for (isLines, reach) in [(false, Float(1.015)), (true, 1)] {
-            let geometry = SCNGeometry(
-                sources: [SCNGeometrySource(vertices: relief.positions.map { SCNVector3(eye + ($0 - eye) * reach) })],
-                elements: [SCNGeometryElement(indices: relief.triangles, primitiveType: .triangles)])
+        for isLines in [false, true] {
+            let geometry = SCNGeometry(sources: [source], elements: [element])
             let material = SCNMaterial()
             material.lightingModel = .constant
             material.isDoubleSided = true
@@ -82,6 +100,7 @@ final class LiveMesh {
                 material.writesToDepthBuffer = false
             } else {
                 material.colorBufferWriteMask = []
+                material.shaderModifiers = [.geometry: pushBack]
             }
             geometry.materials = [material]
             let part = SCNNode(geometry: geometry)
