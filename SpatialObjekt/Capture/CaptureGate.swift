@@ -21,7 +21,7 @@ struct CaptureGate {
     var depth = usualDepth
     var spacing: Float = 1
     var sharpBlur: Float = 4
-    var maximumBlur: Float = 12
+    var maximumBlur: Float = 9
 
     var weakShare: Float = 0.25
     var weakDistance: Float = 0.1

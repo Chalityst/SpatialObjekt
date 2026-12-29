@@ -4,6 +4,7 @@ import simd
 
 struct DepthMap {
     static let width = 160
+    private static let mostBehind: Float = 0.35
 
     var view: Coverage.Photo
     var height: Int
@@ -28,18 +29,17 @@ struct DepthMap {
     }
 
     func agreeing(with points: [SIMD3<Float>]) -> DepthMap {
-        var shares: [Float] = []
+        var seen = 0, behind = 0
         for point in points {
             guard let pixel = view.project(point), pixel.x >= 0, pixel.y >= 0,
                   pixel.x < Float(Self.width), pixel.y < Float(height) else { continue }
             let own = simd_dot(point - view.position, view.forward)
-            let i = Int(pixel.y) * Self.width + Int(pixel.x)
-            guard own < PhotoDepth.trusted, isSure[i] else { continue }
-            shares.append(depths[i] / own)
+            guard own < PhotoDepth.trusted else { continue }
+            let share = depths[Int(pixel.y) * Self.width + Int(pixel.x)] / own
+            seen += 1
+            if share > 1.33 { behind += 1 }
         }
-        guard shares.count >= 8 else { return self }
-        let middle = shares.sorted()[shares.count / 2]
-        guard middle > 1.2 || middle < 0.7 else { return self }
+        guard seen >= 10, Float(behind) > Float(seen) * Self.mostBehind else { return self }
         var map = self
         map.isSure = [Bool](repeating: false, count: isSure.count)
         return map
