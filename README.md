@@ -46,7 +46,8 @@ switch to another app, so a crash doesn't lose the whole scan.
 A finished scan opens as a 3D preview to turn and zoom. The phone measures rough depth by comparing
 overlapping photos, straightens walls and floors, and colours them from your photos. Buttons show or
 hide the surfaces, the tracked points and the place each photo was taken. With fewer than 30 photos
-it is only a rough guess. The full mesh comes from the PC tool.
+it is only a rough guess. The walls and floors it finds are saved with the scan, so open the preview once
+before sharing and the PC tool turns them into parts too. The full mesh comes from the PC tool.
 
 Share a scan as a `.zip` from the list or the preview, or copy it with the Files app.
 

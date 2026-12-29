@@ -372,6 +372,8 @@ final class CaptureTests: XCTestCase {
             Task { await world.load(); loaded.fulfill() }
             wait(for: [loaded], timeout: 60)
             XCTAssertGreaterThan(world.surfaces.childNodes.count, 1)
+            let saved = try Data(contentsOf: folder.appending(path: ScanFile.surfacesName))
+            XCTAssertFalse(try JSONDecoder().decode([ScanFile.Plane].self, from: saved).isEmpty)
             try draw(name, NavigationStack { WorldView(scan: scan) }, wait: 6)
         }
     }
@@ -507,8 +509,9 @@ final class CaptureTests: XCTestCase {
 
     @MainActor
     func testDrawsTheOtherScreens() throws {
-        let library = ScanLibrary()
-        library.scans.forEach(library.delete)
+        let root = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        try FileManager.default.createDirectory(at: root, withIntermediateDirectories: true)
+        let library = ScanLibrary(root: root)
         try draw("library-empty", LibraryView().environmentObject(library))
 
         for (photos, planes, color) in [(184, 9, UIColor.systemTeal), (66, 4, .systemOrange)] {

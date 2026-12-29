@@ -16,9 +16,10 @@ final class ScanLibrary: ObservableObject {
     @Published private(set) var scans: [Scan] = []
     @Published var error: String?
 
-    private let root = URL.documentsDirectory
+    private let root: URL
 
-    init() {
+    init(root: URL = .documentsDirectory) {
+        self.root = root
         reload()
     }
 

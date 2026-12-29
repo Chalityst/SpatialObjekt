@@ -230,7 +230,14 @@ final class CaptureSession: NSObject, ObservableObject, ARSessionDelegate {
 
     func sessionWasInterrupted(_ session: ARSession) {
         isRunning = false
-        if photoCount > 0 { save() }
+        guard photoCount > 0 else { return }
+        var task = UIBackgroundTaskIdentifier.invalid
+        let end = {
+            UIApplication.shared.endBackgroundTask(task)
+            task = .invalid
+        }
+        task = UIApplication.shared.beginBackgroundTask(expirationHandler: end)
+        save(completion: end)
     }
 
     func sessionShouldAttemptRelocalization(_ session: ARSession) -> Bool {

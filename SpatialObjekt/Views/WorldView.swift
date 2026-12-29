@@ -210,7 +210,10 @@ final class WorldScene: ObservableObject {
         let found = PlaneFinder.find(
             in: PointCloud.off(file.planes, points).map(\.position) + PhotoDepth.points(maps),
             eyes: file.frames.compactMap { simd_float4x4(values: $0.transform)?.position })
-        file.planes += PlaneFinder.without(file.planes, found)
+        let measured = PlaneFinder.without(file.planes, found)
+        try? JSONEncoder().encode(measured).write(
+            to: folder.appending(path: ScanFile.surfacesName), options: .atomic)
+        file.planes += measured
         let steady = PointCloud.withoutStrays(points)
         let reliefs = PhotoRelief.make(
             frames: chosen, planes: file.planes, points: steady.map(\.position), maps: maps)

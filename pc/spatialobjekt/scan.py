@@ -125,6 +125,13 @@ def _unzip(archive: Path, target: Path) -> Path:
 
 
 def load(path: Path, work: Path) -> Scan:
+    try:
+        return _load(path, work)
+    except (KeyError, TypeError, AttributeError, ValueError) as error:
+        raise ScanError(f"{Path(path).name} is damaged, so it can't be read. Share it from the phone again.") from error
+
+
+def _load(path: Path, work: Path) -> Scan:
     path = Path(path)
     if not path.exists():
         raise ScanError(f"Can't find {path}.")
@@ -148,9 +155,11 @@ def load(path: Path, work: Path) -> Scan:
                 Frame(name, f["width"], f["height"], f["fx"], f["fy"], f["cx"], f["cy"],
                       _matrix(f["transform"]))
             )
+    surfaces = root / "surfaces.json"
+    measured = json.loads(surfaces.read_text(encoding="utf-8")) if surfaces.exists() else []
     planes = [
         Plane(p["alignment"], p["classification"], _matrix(p["transform"]), p["width"], p["length"])
-        for p in data.get("planes", [])
+        for p in data.get("planes", []) + measured
     ]
     spot = data.get("location")
     location = spot and Place(

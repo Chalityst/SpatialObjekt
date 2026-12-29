@@ -74,6 +74,20 @@ def test_places_scans_side_by_side(captured):
         captured.placement(other)
 
 
+def test_uses_the_surfaces_measured_by_the_preview(captured, tmp_path):
+    wall = json.loads(FIXTURE.read_text())["planes"][0] | {"alignment": "vertical", "classification": "wall"}
+    (captured.root / "surfaces.json").write_text(json.dumps([wall]))
+    loaded = scan.load(captured.root, tmp_path)
+    assert [p.classification for p in loaded.planes] == ["floor", "wall"]
+
+
+@pytest.mark.parametrize("text", ["{", "[]", '{"version": 1}', '{"version": 1, "name": "a", "frames": [{}]}'])
+def test_explains_damaged_scans(captured, tmp_path, text):
+    (captured.root / "scan.json").write_text(text)
+    with pytest.raises(scan.ScanError, match="damaged"):
+        scan.load(captured.root, tmp_path)
+
+
 def test_explains_unusable_scans(captured, tmp_path):
     with pytest.raises(scan.ScanError, match="at least 12"):
         poses.refine(captured, tmp_path)

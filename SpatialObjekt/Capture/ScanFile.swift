@@ -3,6 +3,7 @@ import simd
 
 struct ScanFile: Codable, Equatable {
     static let currentVersion = 1
+    static let surfacesName = "surfaces.json"
 
     struct Frame: Codable, Equatable {
         var file: String
