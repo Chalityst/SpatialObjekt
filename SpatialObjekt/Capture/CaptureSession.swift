@@ -21,8 +21,11 @@ final class CaptureSession: NSObject, ObservableObject, ARSessionDelegate {
     }
 
     static let maximumPhotos = 500
+    static let photosForMesh = 12
+    private static let tooClose: Float = 0.35
 
     let session = ARSession()
+    let mesh = LiveMesh()
 
     @Published var mode = Mode.auto
     @Published private(set) var isRunning = false
@@ -33,6 +36,7 @@ final class CaptureSession: NSObject, ObservableObject, ARSessionDelegate {
     @Published private(set) var pose = matrix_identity_float4x4
     @Published private(set) var coverage = CoverageGrid()
     @Published private(set) var gps: String?
+    @Published private(set) var pictureShape: CGFloat = 3 / 4
     @Published var error: String?
 
     var viewSize = CGSize.zero
@@ -48,7 +52,9 @@ final class CaptureSession: NSObject, ObservableObject, ARSessionDelegate {
     private var isUpdatingCoverage = false
     private var lastRefresh: TimeInterval = 0
     private var manualRequested = false
-    private var hasShortenedExposure = false
+    private var exposureTimescale: CMTimeScale?
+    private var focus = FocusKeeper()
+    private var isFocusing = false
     private var nextNumber = 1
     private var replacedFiles: [String] = []
     private var planes: [UUID: ARPlaneAnchor] = [:]
@@ -80,6 +86,7 @@ final class CaptureSession: NSObject, ObservableObject, ARSessionDelegate {
                 < $1.imageResolution.width * $1.imageResolution.height
         }) {
             configuration.videoFormat = sharpest
+            pictureShape = sharpest.imageResolution.height / sharpest.imageResolution.width
         }
         session.run(configuration)
         places.onAllowed = { [compass] in compass.start() }
@@ -89,7 +96,9 @@ final class CaptureSession: NSObject, ObservableObject, ARSessionDelegate {
 
     func shutter() {
         switch mode {
-        case .auto: isRunning.toggle()
+        case .auto:
+            isRunning.toggle()
+            if isRunning { refocus() }
         case .manual: manualRequested = true
         }
     }
@@ -146,16 +155,18 @@ final class CaptureSession: NSObject, ObservableObject, ARSessionDelegate {
     }
 
     func session(_ session: ARSession, didUpdate frame: ARFrame) {
-        shortenExposure()
         let camera = frame.camera
+        gate.spacing = CaptureGate.spacing(photos: photoCount, limit: Self.maximumPhotos)
         let decision = gate.update(
             pose: camera.transform, time: frame.timestamp,
             exposure: camera.exposureDuration, focalLength: camera.intrinsics[0][0]
         )
         let tracking = Self.hint(for: camera.trackingState)
+        let detail = PhotoWriter.detail(of: frame.capturedImage)
+        let isSharp = gate.isSharp(detail, at: frame.timestamp) && !isFocusing
         let isFull = photoCount + writer.pending >= Self.maximumPhotos
 
-        if tracking == nil, !writer.isBusy, decision != .tooFast {
+        if tracking == nil, !writer.isBusy, decision != .tooFast, isSharp {
             if manualRequested, !isFull {
                 manualRequested = false
                 takePhoto(frame)
@@ -172,23 +183,31 @@ final class CaptureSession: NSObject, ObservableObject, ARSessionDelegate {
 
         guard frame.timestamp - lastRefresh > 0.15 else { return }
         lastRefresh = frame.timestamp
+        shortenExposure()
         pose = camera.transform
         places.position = tracking == nil ? camera.transform.position : nil
         if tracking == nil { compass.compare(with: camera.transform.forward) }
         let newGPS = places.place.map { "GPS ±\(Int($0.accuracy.rounded(.up))) m" }
         if gps != newGPS { gps = newGPS }
+        let depth = Self.depth(of: frame)
+        gate.depth = min(4, max(0.5, depth))
+        holdFocus(depth: depth, detail: detail, at: frame.timestamp)
         updateCoverage(frame)
         if tracking == nil, isRunning || photoCount > 0 { addPoints(frame) }
         let newHint = if let tracking {
             tracking
         } else if isFull {
             "Photo limit reached"
-        } else if decision == .tooFast && (isRunning || manualRequested) {
+        } else if (decision == .tooFast || gate.isOutrun) && (isRunning || manualRequested) {
             "Move slower"
+        } else if depth < Self.tooClose {
+            "Too close. Step back a little"
         } else if photoCount == 0 {
             mode == .auto ? "Tap the button, then walk slowly" : "Tap to take a photo"
         } else if mode == .auto && !isRunning && !isFull {
             "Paused. Tap the button to continue"
+        } else if isRunning, CaptureGate.isOnlyTurning(coveragePhotos) {
+            "Don't just turn. Step sideways too"
         } else if isRunning, photoCount >= 5, coverage.uncoveredShare > 0.4 {
             "Step sideways over the blue areas"
         } else {
@@ -197,16 +216,42 @@ final class CaptureSession: NSObject, ObservableObject, ARSessionDelegate {
         if hint != newHint { hint = newHint }
     }
 
-    private func shortenExposure() {
-        guard !hasShortenedExposure else { return }
-        hasShortenedExposure = true
+    func refocus() {
+        focus.ask()
+    }
+
+    private func holdFocus(depth: Float, detail: Float, at time: TimeInterval) {
         guard let camera = ARWorldTrackingConfiguration.configurableCaptureDeviceForPrimaryCamera,
+              camera.isFocusModeSupported(.autoFocus) else { return }
+        isFocusing = camera.isAdjustingFocus && !focus.isTakingLong(at: time)
+        if camera.focusMode == .continuousAutoFocus { focus.askAgain(at: time) }
+        guard focus.shouldFocus(depth: depth, detail: detail, isAdjusting: isFocusing, at: time),
               (try? camera.lockForConfiguration()) != nil else { return }
         defer { camera.unlockForConfiguration() }
-        let longest = CMTime(value: 1, timescale: 100)
+        if camera.isFocusPointOfInterestSupported { camera.focusPointOfInterest = CGPoint(x: 0.5, y: 0.5) }
+        camera.focusMode = .autoFocus
+        isFocusing = true
+    }
+
+    private func shortenExposure() {
+        guard let camera = ARWorldTrackingConfiguration.configurableCaptureDeviceForPrimaryCamera else { return }
         let format = camera.activeFormat
+        let timescale = Self.exposureTimescale(
+            now: exposureTimescale, sensitivity: camera.iso / format.maxISO)
+        guard timescale != exposureTimescale, (try? camera.lockForConfiguration()) != nil else { return }
+        defer { camera.unlockForConfiguration() }
+        exposureTimescale = timescale
+        let longest = CMTime(value: 1, timescale: timescale)
         guard longest >= format.minExposureDuration, longest <= format.maxExposureDuration else { return }
         camera.activeMaxExposureDuration = longest
+    }
+
+    static func exposureTimescale(now: CMTimeScale?, sensitivity: Float) -> CMTimeScale {
+        switch now {
+        case .none: 250
+        case .some(100): sensitivity < 0.2 ? 250 : 100
+        case .some: sensitivity > 0.7 ? 100 : 250
+        }
     }
 
     func session(_ session: ARSession, didAdd anchors: [ARAnchor]) {
@@ -230,7 +275,14 @@ final class CaptureSession: NSObject, ObservableObject, ARSessionDelegate {
 
     func sessionWasInterrupted(_ session: ARSession) {
         isRunning = false
-        if photoCount > 0 { save() }
+        guard photoCount > 0 else { return }
+        var task = UIBackgroundTaskIdentifier.invalid
+        let end = {
+            UIApplication.shared.endBackgroundTask(task)
+            task = .invalid
+        }
+        task = UIApplication.shared.beginBackgroundTask(expirationHandler: end)
+        save(completion: end)
     }
 
     func sessionShouldAttemptRelocalization(_ session: ARSession) -> Bool {
@@ -265,6 +317,9 @@ final class CaptureSession: NSObject, ObservableObject, ARSessionDelegate {
                 if let old { remove(old) }
                 file.frames.append(record)
                 photoCount = file.frames.count
+                mesh.add(
+                    record, pose: pose, preview: preview, planes: planes.values.map(ScanFile.Plane.init),
+                    points: cloud.points)
                 photos.append(MapPhoto(id: number, pose: pose, preview: preview))
                 coveragePhotos.append(Coverage.Photo(record, pose: pose, id: number, blur: blur))
                 if number % 20 == 1 { save() }
@@ -304,17 +359,28 @@ final class CaptureSession: NSObject, ObservableObject, ARSessionDelegate {
         cloud.add(zip(new, colors).map { MapPoint(position: $0, color: $1) })
     }
 
+    private static func depth(of frame: ARFrame) -> Float {
+        let eye = frame.camera.transform.position, forward = frame.camera.transform.forward
+        let depths = (frame.rawFeaturePoints?.points ?? []).map { simd_dot($0 - eye, forward) }
+            .filter { $0 > 0.1 }.sorted()
+        guard depths.count >= 10 else { return CaptureGate.usualDepth }
+        return depths[depths.count / 2]
+    }
+
     private func updateCoverage(_ frame: ARFrame) {
         guard viewSize.width > 0, !coveragePhotos.isEmpty, !isUpdatingCoverage else { return }
         isUpdatingCoverage = true
         let camera = frame.camera
         let features = frame.rawFeaturePoints?.points ?? []
+        let projection = camera.projectionMatrix(
+            for: .portrait, viewportSize: viewSize, zNear: 0.01, zFar: 100)
         coverageQueue.async { [weak self, coveragePhotos, viewSize] in
             let grid = Self.coverage(camera, features, by: coveragePhotos, viewSize: viewSize)
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.isUpdatingCoverage = false
                 if grid != self.coverage { self.coverage = grid }
+                self.mesh.show(grid, projection: projection)
             }
         }
     }

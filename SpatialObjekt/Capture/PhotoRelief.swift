@@ -25,7 +25,7 @@ struct PhotoRelief {
         }
     }
 
-    private struct Flat {
+    struct Flat {
         var toPlane: simd_float4x4
         var half: SIMD2<Float>
 
@@ -44,11 +44,7 @@ struct PhotoRelief {
         frames: [ScanFile.Frame], planes: [ScanFile.Plane], points: [SIMD3<Float>],
         maps: [String: DepthMap] = [:]
     ) -> [PhotoRelief] {
-        let flats = planes.compactMap { plane in
-            simd_float4x4(values: plane.transform).map {
-                Flat(toPlane: $0.inverse, half: [plane.width / 2, plane.length / 2])
-            }
-        }
+        let flats = flats(planes)
         var sheets: [Sheet] = []
         var reliefs: [PhotoRelief] = []
         for frame in frames {
@@ -103,6 +99,14 @@ struct PhotoRelief {
             }
         }
         return reliefs
+    }
+
+    static func flats(_ planes: [ScanFile.Plane]) -> [Flat] {
+        planes.compactMap { plane in
+            simd_float4x4(values: plane.transform).map {
+                Flat(toPlane: $0.inverse, half: [plane.width / 2, plane.length / 2])
+            }
+        }
     }
 
     private static func depth(

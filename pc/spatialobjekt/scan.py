@@ -25,6 +25,7 @@ class Frame:
     cx: float
     cy: float
     transform: np.ndarray
+    time: float = 0.0
 
 
 @dataclass
@@ -54,6 +55,7 @@ class Scan:
     planes: list[Plane] = field(default_factory=list)
     location: Place | None = None
     north: float | None = None
+    dropped: int = 0
 
     @property
     def images(self) -> Path:
@@ -110,6 +112,34 @@ def _matrix(values) -> np.ndarray:
     return matrix.reshape(4, 4, order="F")
 
 
+def without_jumps(frames: list[Frame]) -> list[Frame]:
+    if len(frames) <= 10:
+        return frames
+    ordered = sorted(frames, key=lambda f: f.time)
+    places = np.array([f.transform[:3, 3] for f in ordered])
+    lengths = np.linalg.norm(np.diff(places, axis=0), axis=1)
+    speeds = lengths / np.maximum(np.diff([f.time for f in ordered]), 0.05)
+    starts = [0]
+    for i, (length, speed) in enumerate(zip(lengths, speeds)):
+        around = np.sort(speeds[max(0, i - 5):i + 6])
+        if length > 1.5 and speed > max(2, 4 * around[len(around) // 2]):
+            starts.append(i + 1)
+    if len(starts) == 1:
+        return frames
+    runs = [ordered[a:b] for a, b in zip(starts, starts[1:] + [len(ordered)])]
+    return max(runs, key=len)
+
+
+def _seen_from(planes: list[Plane], kept: list[Frame], frames: list[Frame]) -> list[Plane]:
+    names = {f.file for f in kept}
+    ours = np.array([f.file in names for f in frames])
+    if ours.all():
+        return planes
+    places = np.array([f.transform[:3, 3] for f in frames])
+    return [p for p in planes
+            if ours[np.argmin(np.linalg.norm(places - p.transform[:3, 3], axis=1))]]
+
+
 def _unzip(archive: Path, target: Path) -> Path:
     shutil.rmtree(target, ignore_errors=True)
     target.mkdir(parents=True)
@@ -125,6 +155,13 @@ def _unzip(archive: Path, target: Path) -> Path:
 
 
 def load(path: Path, work: Path) -> Scan:
+    try:
+        return _load(path, work)
+    except (KeyError, TypeError, AttributeError, ValueError) as error:
+        raise ScanError(f"{Path(path).name} is damaged, so it can't be read. Share it from the phone again.") from error
+
+
+def _load(path: Path, work: Path) -> Scan:
     path = Path(path)
     if not path.exists():
         raise ScanError(f"Can't find {path}.")
@@ -146,14 +183,20 @@ def load(path: Path, work: Path) -> Scan:
         if (root / "images" / name).exists():
             frames.append(
                 Frame(name, f["width"], f["height"], f["fx"], f["fy"], f["cx"], f["cy"],
-                      _matrix(f["transform"]))
+                      _matrix(f["transform"]), float(f.get("time", 0)))
             )
-    planes = [
-        Plane(p["alignment"], p["classification"], _matrix(p["transform"]), p["width"], p["length"])
-        for p in data.get("planes", [])
+    kept = without_jumps(frames)
+    dropped = len(frames) - len(kept)
+    surfaces = root / "surfaces.json"
+    measured = json.loads(surfaces.read_text(encoding="utf-8")) if surfaces.exists() else []
+    found, fitted = [
+        [Plane(p["alignment"], p["classification"], _matrix(p["transform"]), p["width"], p["length"])
+         for p in listed]
+        for listed in (data.get("planes", []), measured)
     ]
+    planes = _seen_from(found, kept, frames) + fitted
     spot = data.get("location")
     location = spot and Place(
         spot["latitude"], spot["longitude"], spot["accuracy"],
         spot["x"], spot["z"], spot.get("altitude"))
-    return Scan(root, data["name"], frames, planes, location, data.get("north"))
+    return Scan(root, data["name"], kept, planes, location, data.get("north"), dropped)

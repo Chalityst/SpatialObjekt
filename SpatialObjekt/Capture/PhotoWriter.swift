@@ -43,6 +43,35 @@ final class PhotoWriter {
         queue.async { DispatchQueue.main.async(execute: body) }
     }
 
+    static func detail(of buffer: CVPixelBuffer) -> Float {
+        CVPixelBufferLockBaseAddress(buffer, .readOnly)
+        defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }
+        guard CVPixelBufferGetPlaneCount(buffer) == 2,
+              let luma = CVPixelBufferGetBaseAddressOfPlane(buffer, 0)?.assumingMemoryBound(to: UInt8.self)
+        else { return 1 }
+        return detail(
+            luma, width: CVPixelBufferGetWidthOfPlane(buffer, 0), height: CVPixelBufferGetHeightOfPlane(buffer, 0),
+            row: CVPixelBufferGetBytesPerRowOfPlane(buffer, 0))
+    }
+
+    static func detail(_ luma: UnsafePointer<UInt8>, width: Int, height: Int, row: Int) -> Float {
+        var sum = 0, light = 0, count = 0
+        for y in stride(from: 0, to: height - 2, by: 12) {
+            for x in stride(from: 0, to: width - 2, by: 12) {
+                let at = y * row + x
+                let here = Int(luma[at])
+                let across = Int(luma[at + 2]) - here
+                let down = Int(luma[at + 2 * row]) - here
+                sum += across * across + down * down
+                light += here
+                count += 1
+            }
+        }
+        guard count > 0, light > 0 else { return 0 }
+        let mean = Float(light) / Float(count)
+        return Float(sum) / Float(count) / (mean * mean)
+    }
+
     static func colors(at pixels: [SIMD2<Int>], in buffer: CVPixelBuffer) -> [SIMD3<Float>] {
         CVPixelBufferLockBaseAddress(buffer, .readOnly)
         defer { CVPixelBufferUnlockBaseAddress(buffer, .readOnly) }

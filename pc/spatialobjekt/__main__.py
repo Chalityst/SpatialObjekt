@@ -45,6 +45,9 @@ def main() -> int:
         if not captured.frames:
             raise ScanError("This scan has no photos.")
         print(f"{captured.name}: {len(captured.frames)} photos, {len(captured.planes)} surfaces")
+        if captured.dropped:
+            print(f"The phone lost its place during this scan, so {captured.dropped} photos from "
+                  "other parts are left out.")
         if captured.location:
             spot = captured.location
             print(f"Location: {spot.latitude:.5f}, {spot.longitude:.5f} (within {spot.accuracy:.0f} m)")
@@ -57,7 +60,14 @@ def main() -> int:
 
         parts_path = output / f"{stem}_blockout.rbxmx"
         count = blockout.write(captured, parts_path, options.studs_per_metre, placement)
-        results.append(f"{parts_path}  ({count} parts)")
+        if count:
+            results.append(f"{parts_path}  ({count} parts)")
+        else:
+            parts_path.unlink(missing_ok=True)
+            if options.command == "blockout":
+                raise ScanError("This scan has no flat surfaces, so there are no blockout parts to "
+                                "make. Use build to make the textured mesh instead.")
+            print("This scan has no flat surfaces, so there is no blockout file.")
 
         if options.command == "build":
             from . import poses, reconstruct, roblox

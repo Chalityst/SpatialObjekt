@@ -44,16 +44,23 @@ def refine(scan: Scan, work: Path) -> Path:
     database_path = out / "database.db"
     names = [f.file for f in scan.frames]
 
-    params = np.median([[f.fx, f.fy, f.cx, f.cy] for f in scan.frames], axis=0)
+    lenses = {f.file: [f.fx, f.fy, f.cx, f.cy] for f in scan.frames}
+    params = np.median(list(lenses.values()), axis=0)
     reader = pycolmap.ImageReaderOptions()
     reader.camera_model = "PINHOLE"
     reader.camera_params = ",".join(f"{p:.6f}" for p in params)
     extraction = pycolmap.FeatureExtractionOptions()
     extraction.sift.max_num_features = 4096
     pycolmap.extract_features(
-        database_path, scan.images, image_names=names, camera_mode=pycolmap.CameraMode.SINGLE,
+        database_path, scan.images, image_names=names, camera_mode=pycolmap.CameraMode.PER_IMAGE,
         reader_options=reader, extraction_options=extraction,
     )
+
+    with pycolmap.Database.open(database_path) as database:
+        for image in database.read_all_images():
+            camera = database.read_camera(image.camera_id)
+            camera.params = lenses[image.name]
+            database.update_camera(camera)
 
     transforms = np.array([f.transform for f in scan.frames])
     pairs_path = out / "pairs.txt"
@@ -85,12 +92,13 @@ def refine(scan: Scan, work: Path) -> Path:
                 "brighter light, move slower, and keep surfaces with texture in view."
             )
         adjustment = pycolmap.BundleAdjustmentOptions()
+        adjustment.refine_focal_length = False
         adjustment.refine_principal_point = False
         adjustment.print_summary = False
         pycolmap.bundle_adjustment(model, adjustment)
 
     ransac = pycolmap.RANSACOptions()
-    ransac.max_error = 0.10
+    ransac.max_error = max(0.10, 0.01 * np.linalg.norm(np.ptp(transforms[:, :3, 3], axis=0)))
     images = list(model.images.values())
     fit = pycolmap.align_reconstruction_to_locations(
         model, [i.name for i in images], np.array([known[i.name][:3, 3] for i in images]),

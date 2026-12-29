@@ -5,28 +5,28 @@ struct CaptureView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var confirmsDiscard = false
     @State private var isSaving = false
+    @State private var confirmsShortScan = false
 
     var body: some View {
         ZStack {
+            Color.black.ignoresSafeArea()
             GeometryReader { proxy in
-                CameraView(session: capture.session)
+                CameraView(session: capture.session, mesh: capture.mesh)
+                    .onTapGesture { capture.refocus() }
                     .onChange(of: proxy.size, initial: true) { capture.viewSize = proxy.size }
             }
-            .ignoresSafeArea()
-
-            if capture.photoCount > 0 {
-                CoverageOverlay(grid: capture.coverage)
-                    .ignoresSafeArea()
-            }
+            .aspectRatio(capture.pictureShape, contentMode: .fit)
+            .padding(.top, 52)
+            .frame(maxHeight: .infinity, alignment: .top)
 
             CaptureControls(
                 mode: capture.mode, isRunning: capture.isRunning, hint: capture.hint, gps: capture.gps,
                 photoCount: capture.photoCount, lastPreview: capture.photos.last?.preview,
-                map: ScanMap(points: capture.cloud.points, photos: capture.photos, pose: capture.pose),
+                map: ScanMap(points: capture.cloud.points, photos: capture.photos, pose: capture.pose, session: capture.session),
                 select: capture.select,
                 shutter: capture.shutter,
                 close: { capture.photoCount == 0 ? discard() : (confirmsDiscard = true) },
-                finish: finish
+                finish: { capture.photoCount < CaptureSession.photosForMesh ? (confirmsShortScan = true) : finish() }
             )
             .disabled(isSaving)
 
@@ -42,6 +42,14 @@ struct CaptureView: View {
             Button("Delete \(capture.photoCount) photos", role: .destructive, action: discard)
             Button("Save and close", action: finish)
             Button("Keep scanning", role: .cancel) {}
+        }
+        .confirmationDialog(
+            "Only \(capture.photoCount) photos", isPresented: $confirmsShortScan, titleVisibility: .visible
+        ) {
+            Button("Finish anyway", action: finish)
+            Button("Keep scanning", role: .cancel) {}
+        } message: {
+            Text("A 3D mesh needs at least \(CaptureSession.photosForMesh) photos. A room needs 100 or more.")
         }
         .alert("Something went wrong", isPresented: .isPresent($capture.error)) {
             Button("OK") {
@@ -203,8 +211,9 @@ struct CaptureHelp: View {
             List {
                 Label("Walk sideways around the place. Turning on the spot gives no depth.", systemImage: "figure.walk")
                 Label("Go around at least twice: once looking across, once looking down.", systemImage: "arrow.triangle.2.circlepath")
-                Label("Blue means not enough photos yet. Move until it clears.", systemImage: "square.grid.3x3.fill")
-                Label("White lines mark flat surfaces. They become Roblox parts.", systemImage: "square.3.layers.3d")
+                Label("Strong blue needs photos. Pale blue has photos but no 3D shape yet. Step sideways until it clears.", systemImage: "square.grid.3x3.fill")
+                Label("White triangles show the 3D shape measured so far.", systemImage: "square.3.layers.3d")
+                Label("If the picture looks soft, tap it to focus again.", systemImage: "camera.metering.center.weighted")
                 Label("Blank walls, glass, mirrors and moving people don't scan well.", systemImage: "exclamationmark.triangle")
             }
             .navigationTitle("How to scan")

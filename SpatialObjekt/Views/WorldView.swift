@@ -136,7 +136,7 @@ final class WorldScene: ObservableObject {
         self.folder = folder
         camera.camera = SCNCamera()
         camera.camera?.zNear = 0.05
-        camera.camera?.zFar = 200
+        camera.camera?.zFar = 2000
         photos.isHidden = true
         points.isHidden = true
         for node in [camera, surfaces, points, photos] { scene.rootNode.addChildNode(node) }
@@ -149,7 +149,7 @@ final class WorldScene: ObservableObject {
         let folder = folder
         let built = await Task.detached(priority: .userInitiated) { Self.build(folder) }.value
         guard let built else { return }
-        let (file, tracked, reliefs, painter) = built
+        let (file, tracked, parts, reliefs, painter) = built
 
         if !tracked.isEmpty { points.addChildNode(ScanMapScene.stars(tracked[...])) }
         frames = file.frames
@@ -160,11 +160,20 @@ final class WorldScene: ObservableObject {
         var places = tracked.map(\.position)
         places += frames.compactMap { simd_float4x4(values: $0.transform)?.position }
         for plane in planes { places += Self.corners(of: plane) }
+        if !parts.isEmpty { places = parts.flatMap(\.positions) }
         for relief in reliefs { places += relief.triangles.map { relief.positions[Int($0)] } }
         aim(at: places)
 
+        let side = parts.count > 80 ? 480 : 640
+        for part in parts where !Task.isCancelled {
+            let url = folder.appending(path: "images/\(part.file)")
+            let picture = await Task.detached(priority: .userInitiated) { PlanePainter.shrunk(url, side: side) }.value
+            if let picture {
+                surfaces.addChildNode(Self.sheet(part.positions, part.textureSpots, part.triangles, picture, gain: part.gain))
+            }
+        }
         await withTaskGroup(of: (ScanFile.Plane, CGImage?).self) { group in
-            var waiting = planes.makeIterator()
+            var waiting = (parts.isEmpty ? Array(planes) : []).makeIterator()
             func startNext() {
                 guard !Task.isCancelled, let plane = waiting.next() else { return }
                 group.addTask(priority: .userInitiated) { (plane, painter.paint(plane)) }
@@ -178,46 +187,62 @@ final class WorldScene: ObservableObject {
         for relief in reliefs where !Task.isCancelled {
             let url = folder.appending(path: "images/\(relief.file)")
             let picture = await Task.detached(priority: .userInitiated) { PlanePainter.shrunk(url, side: 640) }.value
-            if let picture { surfaces.addChildNode(Self.sheet(relief, picture)) }
+            if let picture { surfaces.addChildNode(Self.sheet(
+                relief.positions, relief.textureSpots, relief.triangles, picture)) }
         }
         if Task.isCancelled { startOver() }
     }
 
-    static func sheet(_ relief: PhotoRelief, _ picture: CGImage) -> SCNNode {
+    static func sheet(
+        _ positions: [SIMD3<Float>], _ textureSpots: [SIMD2<Float>], _ triangles: [Int32], _ picture: CGImage,
+        gain: Float = 1
+    ) -> SCNNode {
         let geometry = SCNGeometry(
             sources: [
-                SCNGeometrySource(vertices: relief.positions.map { SCNVector3($0) }),
-                SCNGeometrySource(textureCoordinates: relief.textureSpots.map {
+                SCNGeometrySource(vertices: positions.map { SCNVector3($0) }),
+                SCNGeometrySource(textureCoordinates: textureSpots.map {
                     CGPoint(x: CGFloat($0.x), y: CGFloat($0.y))
                 }),
             ],
-            elements: [SCNGeometryElement(indices: relief.triangles, primitiveType: .triangles)])
+            elements: [SCNGeometryElement(indices: triangles, primitiveType: .triangles)])
         let material = SCNMaterial()
         material.lightingModel = .constant
         material.diffuse.contents = picture
+        material.diffuse.intensity = CGFloat(pow(gain, 2.2))
+        material.isDoubleSided = true
         geometry.materials = [material]
         return SCNNode(geometry: geometry)
     }
 
-    private typealias Built = (file: ScanFile, points: [MapPoint], reliefs: [PhotoRelief], painter: PlanePainter)
+    private typealias Built = (
+        file: ScanFile, points: [MapPoint], parts: [WorldMesh.Part], reliefs: [PhotoRelief],
+        painter: PlanePainter)
 
     nonisolated private static func build(_ folder: URL) -> Built? {
         guard let data = try? Data(contentsOf: folder.appending(path: "scan.json")),
               var file = try? JSONDecoder().decode(ScanFile.self, from: data) else { return nil }
         let points = (try? Data(contentsOf: folder.appending(path: PointFile.name))).map(PointFile.decode) ?? []
-        let chosen = PhotoDepth.spread(file.frames)
-        let maps = PhotoDepth.maps(folder: folder, frames: file.frames, for: chosen)
+        let steadyFrames = PhotoDepth.withoutJumps(file.frames)
+        if steadyFrames.count < file.frames.count { file.planes = [] }
+        let chosen = PhotoDepth.spread(steadyFrames)
+        let maps = PhotoDepth.maps(folder: folder, frames: steadyFrames, for: chosen)
+            .mapValues { $0.agreeing(with: points.map(\.position)) }
+            .filter { $0.value.isSure.contains(true) }
         let found = PlaneFinder.find(
             in: PointCloud.off(file.planes, points).map(\.position) + PhotoDepth.points(maps),
             eyes: file.frames.compactMap { simd_float4x4(values: $0.transform)?.position })
-        file.planes += PlaneFinder.without(file.planes, found)
+        let measured = PlaneFinder.without(file.planes, found)
+        try? JSONEncoder().encode(measured).write(
+            to: folder.appending(path: ScanFile.surfacesName), options: .atomic)
+        file.planes += measured
         let steady = PointCloud.withoutStrays(points)
-        let reliefs = PhotoRelief.make(
+        let parts = WorldMesh.make(maps: maps, frames: chosen, planes: file.planes)
+        let reliefs = !parts.isEmpty ? [] : PhotoRelief.make(
             frames: chosen, planes: file.planes, points: steady.map(\.position), maps: maps)
         let painter = PlanePainter(
             folder: folder, frames: chosen.count < PhotoDepth.mostPhotos ? chosen : file.frames,
             planes: file.planes, maps: maps)
-        return (file, PointCloud.off(file.planes, steady), reliefs, painter)
+        return (file, PointCloud.off(file.planes, steady), parts, reliefs, painter)
     }
 
     func loadPhotos() {
@@ -261,12 +286,29 @@ final class WorldScene: ObservableObject {
         }
         let (x, y, z) = (range(0), range(1), range(2))
         middle = [(x.low + x.high) / 2, (y.low + y.high) / 2, (z.low + z.high) / 2]
-        let radius = max(0.5, simd_length(SIMD3(x.high - x.low, y.high - y.low, z.high - z.low)) / 2)
-        camera.simdPosition = middle + viewSide() * radius * 3.7
+        let side = viewSide(wide: x.high - x.low, deep: z.high - z.low)
+        camera.simdPosition = middle + side * Self.distance(toSee: positions, around: middle, from: side)
         camera.simdLook(at: middle)
     }
 
-    private func viewSide() -> SIMD3<Float> {
+    static func distance(
+        toSee positions: [SIMD3<Float>], around middle: SIMD3<Float>, from side: SIMD3<Float>
+    ) -> Float {
+        let right = simd_normalize(simd_cross([0, 1, 0], side))
+        let up = simd_cross(side, right)
+        let needed = positions.map { position -> Float in
+            let offset = position - middle
+            let across = abs(simd_dot(offset, right)) / 0.24
+            let upright = abs(simd_dot(offset, up)) / 0.4
+            return max(across, upright) + simd_dot(offset, side)
+        }.sorted()
+        return max(1, needed[(needed.count - 1) * 24 / 25])
+    }
+
+    private func viewSide(wide: Float, deep: Float) -> SIMD3<Float> {
+        if max(wide, deep) > 2.5 * min(wide, deep) {
+            return simd_normalize(wide > deep ? SIMD3(1, 0.8, 0.15) : SIMD3(0.15, 0.8, 1))
+        }
         var ahead = SIMD3<Float>.zero
         for frame in frames { ahead += simd_float4x4(values: frame.transform)?.forward ?? .zero }
         ahead /= Float(max(frames.count, 1))

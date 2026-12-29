@@ -58,9 +58,6 @@ def write(folder: Path, frames: int = 48, pose_noise: float = 0.01) -> trimesh.T
     mesh = room()
     (folder / "images").mkdir(parents=True)
     v, u = np.mgrid[0:HEIGHT, 0:WIDTH] + 0.5
-    rays = np.stack([(u - WIDTH / 2) / FOCAL, -(v - HEIGHT / 2) / FOCAL, -np.ones_like(u)], -1)
-    rays = rays.reshape(-1, 3)
-    rays /= np.linalg.norm(rays, axis=1, keepdims=True)
 
     records = []
     for i in range(frames):
@@ -70,6 +67,10 @@ def write(folder: Path, frames: int = 48, pose_noise: float = 0.01) -> trimesh.T
         target = np.array([-1.6 * np.cos(a), -0.3, -1.2 * np.sin(a)]) if i < frames / 2 \
             else np.array([0.3, -1.1, -0.2])
         pose = _look_at(eye, target)
+        focal = FOCAL * (1 + 0.035 * np.sin(i * 1.7))
+        rays = np.stack([(u - WIDTH / 2) / focal, -(v - HEIGHT / 2) / focal, -np.ones_like(u)], -1)
+        rays = rays.reshape(-1, 3)
+        rays /= np.linalg.norm(rays, axis=1, keepdims=True)
         directions = rays @ pose[:3, :3].T
         hit, ray, tri = mesh.ray.intersects_location(
             np.broadcast_to(eye, directions.shape), directions, multiple_hits=False)
@@ -80,7 +81,7 @@ def write(folder: Path, frames: int = 48, pose_noise: float = 0.01) -> trimesh.T
 
         reported = pose.copy()
         reported[:3, 3] += rng.normal(0, pose_noise, 3)
-        records.append(dict(file=name, width=WIDTH, height=HEIGHT, fx=FOCAL, fy=FOCAL,
+        records.append(dict(file=name, width=WIDTH, height=HEIGHT, fx=focal, fy=focal,
                             cx=WIDTH / 2, cy=HEIGHT / 2, time=i * 0.5,
                             transform=reported.flatten(order="F").tolist()))
 

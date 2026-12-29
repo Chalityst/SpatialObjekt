@@ -4,14 +4,56 @@ import simd
 
 struct DepthMap {
     static let width = 160
+    private static let mostBehind: Float = 0.35
 
     var view: Coverage.Photo
     var height: Int
     var depths: [Float]
     var isSure: [Bool]
+    var light: [UInt8] = []
 
     func position(column: Int, row: Int) -> SIMD3<Float> {
         view.point(at: SIMD2(Float(column) + 0.5, Float(row) + 0.5), depth: depths[row * Self.width + column])
+    }
+
+    func mayHide(_ point: SIMD3<Float>) -> Bool {
+        guard let pixel = view.project(point) else { return false }
+        let column = Int(pixel.x), row = Int(pixel.y)
+        guard column > 0, row > 0, column < Self.width - 1, row < height - 1 else { return false }
+        let limit = simd_dot(point - view.position, view.forward) * 0.85
+        var nearer = 0
+        for y in (row - 1)...(row + 1) {
+            for x in (column - 1)...(column + 1) where depths[y * Self.width + x] < limit { nearer += 1 }
+        }
+        return nearer >= 7
+    }
+
+    func agreeing(with points: [SIMD3<Float>]) -> DepthMap {
+        var seen = 0, behind = 0
+        for point in points {
+            guard let pixel = view.project(point), pixel.x >= 0, pixel.y >= 0,
+                  pixel.x < Float(Self.width), pixel.y < Float(height) else { continue }
+            let own = simd_dot(point - view.position, view.forward)
+            guard own < PhotoDepth.trusted else { continue }
+            let share = depths[Int(pixel.y) * Self.width + Int(pixel.x)] / own
+            seen += 1
+            if share > 1.33 { behind += 1 }
+        }
+        guard seen >= 10, Float(behind) > Float(seen) * Self.mostBehind else { return self }
+        var map = self
+        map.isSure = [Bool](repeating: false, count: isSure.count)
+        return map
+    }
+
+    func brightness(at point: SIMD3<Float>) -> Float? {
+        guard !light.isEmpty, let pixel = view.project(point) else { return nil }
+        let column = Int(pixel.x), row = Int(pixel.y)
+        guard column > 0, row > 0, column < Self.width - 1, row < height - 1 else { return nil }
+        var sum = 0
+        for y in (row - 1)...(row + 1) {
+            for x in (column - 1)...(column + 1) { sum += Int(light[y * Self.width + x]) }
+        }
+        return Float(sum) / 9
     }
 
     func sureDepth(at spot: SIMD2<Float>, reach: Int = 2, needed: Int = 5) -> Float? {
@@ -36,15 +78,37 @@ struct DepthMap {
 }
 
 enum PhotoDepth {
-    static let mostPhotos = 64
+    static let mostPhotos = 160
     private static let steps = 64
     private static let nearest: Float = 0.4
-    private static let farthest: Float = 8
+    private static let farthest: Float = 100
+    static let trusted: Float = 10
 
-    private struct Picture {
+    struct Picture {
         var view: Coverage.Photo
         var height: Int
         var pixels: [Float]
+        var light: [UInt8] = []
+    }
+
+    static func withoutJumps(_ frames: [ScanFile.Frame]) -> [ScanFile.Frame] {
+        let ordered = frames.sorted { $0.time < $1.time }
+        let places = ordered.map { simd_float4x4(values: $0.transform)?.position ?? .zero }
+        guard ordered.count > 10 else { return frames }
+        let steps = (1..<ordered.count).map { index -> (length: Float, speed: Float) in
+            let length = simd_distance(places[index], places[index - 1])
+            return (length, length / Float(max(ordered[index].time - ordered[index - 1].time, 0.05)))
+        }
+        var runs: [[ScanFile.Frame]] = [[ordered[0]]]
+        for index in steps.indices {
+            let around = steps[max(0, index - 5)...min(steps.count - 1, index + 5)].map(\.speed).sorted()
+            let usual = around[around.count / 2]
+            let isJump = steps[index].length > 1.5 && steps[index].speed > max(2, usual * 4)
+            if isJump { runs.append([]) }
+            runs[runs.count - 1].append(ordered[index + 1])
+        }
+        guard runs.count > 1 else { return frames }
+        return runs.max { $0.count < $1.count } ?? frames
     }
 
     static func spread(_ frames: [ScanFile.Frame]) -> [ScanFile.Frame] {
@@ -69,15 +133,9 @@ enum PhotoDepth {
         var jobs: [(file: String, sources: [String])] = []
         for frame in chosen {
             guard let view = byFile[frame.file] else { continue }
-            let sources = views.compactMap { other -> (file: String, rank: Float)? in
-                let distance = simd_distance(other.view.position, view.position)
-                guard other.file != frame.file, distance > 0.06, distance < 0.8,
-                      simd_dot(other.view.forward, view.forward) > 0.85 else { return nil }
-                return (other.file, abs(distance - 0.25))
-            }
-            if !sources.isEmpty {
-                jobs.append((frame.file, sources.sorted { $0.rank < $1.rank }.prefix(4).map(\.file)))
-            }
+            let others = views.filter { $0.file != frame.file }
+            let sources = sources(for: view, from: others.map(\.view))
+            if !sources.isEmpty { jobs.append((frame.file, sources.map { others[$0].file })) }
         }
 
         let files = Array(Set(jobs.flatMap { [$0.file] + $0.sources }))
@@ -103,6 +161,15 @@ enum PhotoDepth {
         return maps
     }
 
+    static func sources(for view: Coverage.Photo, from others: [Coverage.Photo]) -> [Int] {
+        let ranked = others.enumerated().compactMap { index, other -> (index: Int, rank: Float)? in
+            let distance = simd_distance(other.position, view.position)
+            guard distance > 0.06, distance < 1.5, simd_dot(other.forward, view.forward) > 0.85 else { return nil }
+            return (index, abs(distance - 0.25))
+        }
+        return ranked.sorted { $0.rank < $1.rank }.prefix(4).map(\.index)
+    }
+
     static func points(_ maps: [String: DepthMap]) -> [SIMD3<Float>] {
         maps.sorted { $0.key < $1.key }.flatMap { _, map in
             stride(from: 2, to: map.height, by: 4).flatMap { row in
@@ -113,7 +180,7 @@ enum PhotoDepth {
         }
     }
 
-    private static func parallel<T>(_ count: Int, _ work: (Int) -> T?) -> [T?] {
+    static func parallel<T>(_ count: Int, _ work: (Int) -> T?) -> [T?] {
         var results = [T?](repeating: nil, count: count)
         results.withUnsafeMutableBufferPointer { buffer in
             let buffer = UncheckedBuffer(pointer: buffer)
@@ -126,7 +193,7 @@ enum PhotoDepth {
         let pointer: UnsafeMutableBufferPointer<T>
     }
 
-    private static func small(_ frame: ScanFile.Frame, _ pose: simd_float4x4) -> Coverage.Photo {
+    static func small(_ frame: ScanFile.Frame, _ pose: simd_float4x4) -> Coverage.Photo {
         var view = Coverage.Photo(frame, pose: pose)
         let scale = Float(DepthMap.width) / view.size.x
         view.focal *= scale
@@ -136,9 +203,12 @@ enum PhotoDepth {
     }
 
     private static func picture(_ url: URL, _ view: Coverage.Photo) -> Picture? {
+        PlanePainter.shrunk(url, side: DepthMap.width * 2).flatMap { picture($0, view) }
+    }
+
+    static func picture(_ image: CGImage, _ view: Coverage.Photo) -> Picture? {
         let width = DepthMap.width, height = Int(view.size.y)
         var bytes = [UInt8](repeating: 0, count: width * height)
-        guard let image = PlanePainter.shrunk(url, side: width * 2) else { return nil }
         let isDrawn = bytes.withUnsafeMutableBytes { buffer -> Bool in
             guard let context = CGContext(
                 data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width,
@@ -154,7 +224,7 @@ enum PhotoDepth {
         let pixels = grey.indices.map { i in
             (grey[i] - mean[i]) / (max(square[i] - mean[i] * mean[i], 0).squareRoot() + 4)
         }
-        return Picture(view: view, height: height, pixels: pixels)
+        return Picture(view: view, height: height, pixels: pixels, light: bytes)
     }
 
     private static func blurred(_ input: [Float], _ width: Int, _ height: Int, _ reach: Int) -> [Float] {
@@ -182,7 +252,7 @@ enum PhotoDepth {
         1 / farthest + (1 / nearest - 1 / farthest) * step / Float(steps - 1)
     }
 
-    private static func measure(_ picture: Picture, _ sources: [Picture]) -> DepthMap {
+    static func measure(_ picture: Picture, _ sources: [Picture]) -> DepthMap {
         let width = DepthMap.width, height = picture.height, count = width * height
         var costs = [Float](repeating: 0, count: count * steps)
         let rays = (0..<count).map { i in
@@ -238,7 +308,8 @@ enum PhotoDepth {
             return 1 / inverseDepth(Float(k) + min(0.5, max(-0.5, shift)))
         }
         return DepthMap(
-            view: picture.view, height: height, depths: depths, isSure: [Bool](repeating: false, count: count))
+            view: picture.view, height: height, depths: depths, isSure: [Bool](repeating: false, count: count),
+            light: picture.light)
     }
 
     private static func smoothed(_ costs: [Float], _ width: Int, _ height: Int) -> [Float] {
@@ -276,14 +347,15 @@ enum PhotoDepth {
         return total
     }
 
-    private static func check(_ map: DepthMap, against others: [DepthMap]) -> DepthMap {
+    static func check(_ map: DepthMap, against others: [DepthMap]) -> DepthMap {
         var map = map
         let near = others.filter {
-            simd_distance($0.view.position, map.view.position) < 2
+            simd_distance($0.view.position, map.view.position) < 3
                 && simd_dot($0.view.forward, map.view.forward) > 0.3
         }
         for row in 0..<map.height {
             for column in 0..<DepthMap.width {
+                guard map.depths[row * DepthMap.width + column] < trusted else { continue }
                 let point = map.position(column: column, row: row)
                 map.isSure[row * DepthMap.width + column] = near.contains { other in
                     guard let pixel = other.view.project(point), pixel.x >= 0, pixel.y >= 0,

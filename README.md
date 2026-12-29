@@ -29,11 +29,17 @@ You need a Mac with Xcode 16 or later. Intel machines stop at macOS 26 and Xcode
 
 Allow camera access. Location access is optional; see [GPS and direction](#gps-and-direction).
 
-- **Auto** takes a photo each time you have moved or turned enough. Pan back over an area and it
+- **Auto** keeps taking photos while you pan or walk, up to 3 a second, whenever the view has changed by
+  about a tenth. Photos get further apart as the 500 limit comes closer. Pan back over an area and it
   replaces blurred photos with sharper ones and adds photos where the area is still blue.
+  Shaky moments are skipped, so only sharp photos are kept.
+  The camera focuses once and holds it; tap the picture to focus again.
   **Manual** takes one per tap. A scan holds up to 500 photos.
-- Blue areas still need photos. White lines are flat surfaces that will become parts.
-- The mini map shows the tracked points and your photos, and follows the phone.
+- White triangles show the 3D shape measured so far: large on flat areas, small around details.
+  Everything the app can't measure for sure stays blue, a little lighter once it has photos, so step
+  sideways there. Blank walls, sky and things more than 5 m away may stay blue.
+- The mini map follows the phone. Points and photos float where they were taken, and the phone passes
+  through them.
 - Walk sideways around the place, once looking across and once looking down. 100 to 300 photos suit a
   room. Turning on the spot gives no depth.
 - Blank walls, glass, mirrors and moving people don't scan well.
@@ -44,9 +50,11 @@ switch to another app, so a crash doesn't lose the whole scan.
 ## Preview
 
 A finished scan opens as a 3D preview to turn and zoom. The phone measures rough depth by comparing
-overlapping photos, straightens walls and floors, and colours them from your photos. Buttons show or
+overlapping photos, joins it into one mesh, and colours it from your photos. Sky and things more than
+10 m away are left out. Buttons show or
 hide the surfaces, the tracked points and the place each photo was taken. With fewer than 30 photos
-it is only a rough guess. The full mesh comes from the PC tool.
+it is only a rough guess. The walls and floors it finds are saved with the scan, so open the preview once
+before sharing and the PC tool turns them into parts too. The full mesh comes from the PC tool.
 
 Share a scan as a `.zip` from the list or the preview, or copy it with the Files app.
 
@@ -63,7 +71,11 @@ The position is part of the shared `.zip`, so anyone you send it to can see wher
 
 ## Make the Roblox files
 
-Install [pixi](https://pixi.sh), then on Windows or Linux:
+On Windows, download this repository and double-click `pc/SpatialObjekt.bat`. The first start installs
+[pixi](https://pixi.sh) and downloads the tools, which can take several minutes. Then drop the scan
+`.zip` on the window, pick a quality and press Convert. Results go to `Documents\SpatialObjekt`.
+
+To use commands instead, install pixi, then on Windows or Linux:
 
 ```
 cd pc
