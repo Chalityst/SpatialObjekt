@@ -35,8 +35,9 @@ Allow camera access. Location access is optional; see [GPS and direction](#gps-a
   Shaky moments are skipped, so only sharp photos are kept.
   The camera focuses once and holds it; tap the picture to focus again.
   **Manual** takes one per tap. A scan holds up to 500 photos.
-- White triangles show the 3D shape measured so far. Strong blue still needs photos. Pale blue has
-  photos but no shape yet, so step sideways there. Blank walls, sky and far things may stay blue.
+- White triangles show the 3D shape measured so far: large on flat areas, small around details.
+  Everything the app can't measure for sure stays blue, a little lighter once it has photos, so step
+  sideways there. Blank walls, sky and things more than 5 m away may stay blue.
 - The mini map follows the phone. Points and photos float where they were taken, and the phone passes
   through them.
 - Walk sideways around the place, once looking across and once looking down. 100 to 300 photos suit a

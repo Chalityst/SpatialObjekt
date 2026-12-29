@@ -33,7 +33,7 @@ final class LiveMesh {
         tint.isHidden = true
     }
 
-    func add(_ frame: ScanFile.Frame, pose: simd_float4x4, preview: UIImage, planes: [ScanFile.Plane]) {
+    func add(_ frame: ScanFile.Frame, pose: simd_float4x4, preview: UIImage, planes: [ScanFile.Plane], points: [MapPoint]) {
         guard let image = preview.cgImage else { return }
         let state = ProcessInfo.processInfo.thermalState
         let isCool = state != .serious && state != .critical
@@ -45,7 +45,7 @@ final class LiveMesh {
         queue.async { [self] in
             if let picture = PhotoDepth.picture(image, PhotoDepth.small(frame, pose)) { surface.remember(picture) }
             guard measures else { return }
-            let changed = surface.grow(planes: planes).mapValues(Self.node)
+            let changed = surface.grow(planes: planes, points: points.map(\.position)).mapValues(Self.node)
             DispatchQueue.main.async { [self] in
                 isMeasuring = false
                 show(changed)
@@ -72,7 +72,7 @@ final class LiveMesh {
     static func picture(of grid: CoverageGrid) -> CGImage? {
         var bytes: [UInt8] = []
         for isCovered in grid.covered {
-            let alpha: Float = isCovered ? 0.15 : 0.45
+            let alpha: Float = isCovered ? 0.4 : 0.5
             bytes += [blue.x, blue.y, blue.z, 1].map { UInt8($0 * alpha * 255) }
         }
         return bytes.withUnsafeMutableBytes { buffer in

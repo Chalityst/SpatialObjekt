@@ -538,7 +538,50 @@ final class CaptureTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(depths().max()), 1.2, accuracy: 0.01)
         for _ in 0..<20 { meshes.merge(volume.add(wall(at: 2), planes: [])) { $1 } }
         XCTAssertEqual(try XCTUnwrap(depths().min()), 2, accuracy: 0.02, "the wrong wall is gone")
-        XCTAssertGreaterThan(depths().count, 3000)
+        XCTAssertGreaterThan(depths().count, 60)
+    }
+
+    func testLiveTrianglesAreLargeOnFlatAreasAndSmallOnDetail() throws {
+        let frame = ScanFile.Frame(
+            file: "", width: 640, height: 480, fx: 480, fy: 480, cx: 320, cy: 240, time: 0, transform: [])
+        let width = DepthMap.width, height = 120
+        var depths = [Float](repeating: 2, count: width * height)
+        var isSure = [Bool](repeating: true, count: width * height)
+        for y in 0..<height {
+            for x in (width / 2)..<width {
+                let wave: Float = sin(Float(x) * 0.5) * sin(Float(y) * 0.5)
+                depths[y * width + x] = 2 + 0.12 * wave
+            }
+        }
+        for y in 0..<30 {
+            for x in 0..<width { isSure[y * width + x] = false }
+        }
+        let map = DepthMap(view: PhotoDepth.small(frame, pose()), height: height, depths: depths, isSure: isSure)
+        var volume = LiveVolume()
+        var meshes: [SIMD3<Int32>: LiveVolume.Mesh] = [:]
+        for _ in 0..<3 { meshes.merge(volume.add(map, planes: [])) { $1 } }
+
+        var flat = 0, detailed = 0
+        var flatArea: Float = 0
+        var highest: Float = -10
+        for mesh in meshes.values {
+            for at in stride(from: 0, to: mesh.triangles.count, by: 3) {
+                let a = mesh.positions[Int(mesh.triangles[at])]
+                let b = mesh.positions[Int(mesh.triangles[at + 1])]
+                let c = mesh.positions[Int(mesh.triangles[at + 2])]
+                highest = max(highest, a.y, b.y, c.y)
+                if max(a.x, b.x, c.x) < -0.1 {
+                    flat += 1
+                    flatArea += simd_length(simd_cross(b - a, c - a)) / 2
+                } else if min(a.x, b.x, c.x) > 0.1 {
+                    detailed += 1
+                }
+            }
+        }
+        XCTAssertGreaterThan(flat, 10)
+        XCTAssertGreaterThan(detailed, flat * 4)
+        XCTAssertGreaterThan(flatArea, 1.2, "no holes in the flat half")
+        XCTAssertLessThan(highest, 0.6, "nothing where the depth is unsure")
     }
 
     @MainActor

@@ -4,10 +4,24 @@ struct LiveVolume {
     static let side = 16
     private static let whole = Float(Int16.max)
     private static let padded = side + 2
+    private static let sizes: [Int32] = [8, 4, 2, 1]
+    private static let flatness: Float = 0.6
 
     struct Mesh {
         var positions: [SIMD3<Float>]
         var triangles: [Int32]
+        var cells: [Int32] = []
+        var normals: [SIMD3<Float>] = []
+    }
+
+    private struct Corner: Hashable {
+        var block: SIMD3<Int32>
+        var id: Int32
+    }
+
+    private struct Joined {
+        var ids: [Int32: Int32] = [:]
+        var places: [Int32: SIMD3<Float>] = [:]
     }
 
     private struct Block {
@@ -45,9 +59,107 @@ struct LiveVolume {
                 }
             }
         }
-        var meshes: [SIMD3<Int32>: Mesh] = [:]
-        for key in changed { meshes[key] = mesh(key) }
-        return meshes
+        return joined(Array(changed))
+    }
+
+    private func joined(_ keys: [SIMD3<Int32>]) -> [SIMD3<Int32>: Mesh] {
+        let fine = PhotoDepth.parallel(keys.count) { mesh(keys[$0]) }.map { $0 ?? Mesh(positions: [], triangles: []) }
+        var needed = Set<SIMD3<Int32>>()
+        for (key, mesh) in zip(keys, fine) {
+            for cell in mesh.cells { needed.insert(key &+ Self.home(cell).block) }
+        }
+        var known = Dictionary(uniqueKeysWithValues: zip(keys, fine))
+        let others = needed.filter { known[$0] == nil }
+        let extra = PhotoDepth.parallel(others.count) { [others = Array(others)] in (others[$0], mesh(others[$0])) }
+        for (key, mesh) in extra.compactMap({ $0 }) { known[key] = mesh }
+        var groups: [SIMD3<Int32>: Joined] = [:]
+        for key in needed { groups[key] = known[key].map(join) }
+
+        var result: [SIMD3<Int32>: Mesh] = [:]
+        for (key, mesh) in zip(keys, fine) { result[key] = coarse(mesh, key, groups) }
+        return result
+    }
+
+    private static func home(_ cell: Int32) -> (block: SIMD3<Int32>, cell: SIMD3<Int32>) {
+        let n = Int32(padded), last = Int32(side - 1)
+        let place = SIMD3(cell % n, cell / n % n, cell / (n * n))
+        var block = SIMD3<Int32>.zero, local = place &- 1
+        for axis in 0..<3 where place[axis] == 0 {
+            block[axis] = -1
+            local[axis] = last
+        }
+        return (block, local)
+    }
+
+    private static func id(_ cell: SIMD3<Int32>) -> Int32 {
+        (cell.z * Int32(side) + cell.y) * Int32(side) + cell.x
+    }
+
+    private func join(_ mesh: Mesh) -> Joined {
+        var joined = Joined()
+        var left: [Int] = []
+        var locals = [SIMD3<Int32>](repeating: .zero, count: mesh.cells.count)
+        for (i, cell) in mesh.cells.enumerated() {
+            let home = Self.home(cell)
+            guard home.block == .zero else { continue }
+            locals[i] = home.cell
+            left.append(i)
+        }
+        for size in Self.sizes {
+            var groups: [SIMD3<Int32>: [Int]] = [:]
+            for i in left { groups[locals[i] / size, default: []].append(i) }
+            left = []
+            for (group, members) in groups {
+                guard let middle = flatMiddle(members, mesh, size: size) else {
+                    left += members
+                    continue
+                }
+                let id = Self.id(group &* size)
+                joined.places[id] = middle
+                for i in members { joined.ids[Self.id(locals[i])] = id }
+            }
+        }
+        return joined
+    }
+
+    private func flatMiddle(_ members: [Int], _ mesh: Mesh, size: Int32) -> SIMD3<Float>? {
+        if size == 1 { return mesh.positions[members[0]] }
+        guard members.count * 10 >= Int(size * size) * 7 else { return nil }
+        var middle = SIMD3<Float>.zero, normal = SIMD3<Float>.zero
+        for i in members {
+            middle += mesh.positions[i]
+            normal += mesh.normals[i]
+        }
+        middle /= Float(members.count)
+        guard simd_length(normal) > 0.75 * Float(members.count) else { return nil }
+        normal = simd_normalize(normal)
+        let limit = cell * Self.flatness
+        for i in members where abs(simd_dot(mesh.positions[i] - middle, normal)) > limit { return nil }
+        return middle
+    }
+
+    private func coarse(_ mesh: Mesh, _ key: SIMD3<Int32>, _ groups: [SIMD3<Int32>: Joined]) -> Mesh {
+        var result = Mesh(positions: [], triangles: [])
+        var known: [Corner: Int32] = [:]
+        let indices = mesh.cells.indices.map { i -> Int32 in
+            let home = Self.home(mesh.cells[i])
+            let block = key &+ home.block, own = Self.id(home.cell)
+            let group = groups[block]
+            let id = group?.ids[own] ?? own
+            let corner = Corner(block: block, id: id)
+            if let index = known[corner] { return index }
+            let index = Int32(result.positions.count)
+            known[corner] = index
+            result.positions.append(group?.places[id] ?? mesh.positions[i])
+            return index
+        }
+        for at in stride(from: 0, to: mesh.triangles.count, by: 3) {
+            let a = indices[Int(mesh.triangles[at])]
+            let b = indices[Int(mesh.triangles[at + 1])]
+            let c = indices[Int(mesh.triangles[at + 2])]
+            if a != b, b != c, a != c { result.triangles += [a, b, c] }
+        }
+        return result
     }
 
     @discardableResult
@@ -81,6 +193,9 @@ struct LiveVolume {
             }
         }
         let isInFront = steady.indices.map { steady[$0] > 0 && steady[$0] < nearest[$0] * 0.85 }
+        let onlyMeasured = !trustsNear
+        let isOnPlane = steady.indices.map { steady[$0] > nearest[$0] * 0.92 && steady[$0] < nearest[$0] * 1.25 }
+        let onPlane = flats.isEmpty ? [] : Self.sums(isOnPlane, width, height)
         let inFront = flats.isEmpty ? [] : Self.sums(isInFront, width, height)
         for i in steady.indices {
             let depth = steady[i], plane = nearest[i]
@@ -88,7 +203,9 @@ struct LiveVolume {
                 if depth == 0 {
                     let isBesideObject = map.depths[i] < plane * 0.85
                         && Self.count(inFront, i % width, i / width, 6, width, height) >= 8
-                    if !isBesideObject { steady[i] = plane }
+                    let isMeasured = !onlyMeasured
+                        || Self.count(onPlane, i % width, i / width, 6, width, height) >= 17
+                    if !isBesideObject, isMeasured { steady[i] = plane }
                 } else if depth > plane * 0.92, depth < plane * 1.25 {
                     steady[i] = plane
                 }
@@ -254,6 +371,10 @@ struct LiveVolume {
                     vertices[at] = Int32(result.positions.count)
                     let place = SIMD3<Float>(Float(x), Float(y), Float(z)) + sum / count
                     result.positions.append(origin + place * cell)
+                    result.cells.append(Int32(at))
+                    var slope = SIMD3<Float>.zero
+                    for i in 0..<8 { slope += own[i] * (corners[i].place * 2 - 1) }
+                    result.normals.append(simd_normalize(slope))
                 }
             }
         }

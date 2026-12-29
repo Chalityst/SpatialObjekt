@@ -14,7 +14,7 @@ struct LiveSurface {
         if pictures.count > Self.mostPictures { pictures.removeFirst() }
     }
 
-    mutating func grow(planes: [ScanFile.Plane]) -> [SIMD3<Int32>: LiveVolume.Mesh] {
+    mutating func grow(planes: [ScanFile.Plane], points: [SIMD3<Float>] = []) -> [SIMD3<Int32>: LiveVolume.Mesh] {
         guard let picture = pictures.last else { return [:] }
         let view = picture.view
         let isNew = maps.suffix(Self.recent).allSatisfy {
@@ -29,6 +29,8 @@ struct LiveSurface {
         maps.append(map)
         if maps.count > Self.mostMaps { maps.removeFirst() }
         guard !earlier.isEmpty else { return [:] }
-        return volume.add(PhotoDepth.check(map, against: earlier), planes: planes)
+        let checked = PhotoDepth.check(map, against: earlier).agreeing(with: points)
+        guard checked.isSure.contains(true) else { return [:] }
+        return volume.add(checked, planes: planes)
     }
 }

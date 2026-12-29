@@ -317,7 +317,9 @@ final class CaptureSession: NSObject, ObservableObject, ARSessionDelegate {
                 if let old { remove(old) }
                 file.frames.append(record)
                 photoCount = file.frames.count
-                mesh.add(record, pose: pose, preview: preview, planes: planes.values.map(ScanFile.Plane.init))
+                mesh.add(
+                    record, pose: pose, preview: preview, planes: planes.values.map(ScanFile.Plane.init),
+                    points: cloud.points)
                 photos.append(MapPhoto(id: number, pose: pose, preview: preview))
                 coveragePhotos.append(Coverage.Photo(record, pose: pose, id: number, blur: blur))
                 if number % 20 == 1 { save() }

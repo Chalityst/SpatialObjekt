@@ -116,7 +116,8 @@ struct WorldMesh {
         }
         guard !sure.isEmpty else { return cells.upperBound }
         sure.sort()
-        return min(cells.upperBound, max(cells.lowerBound, sure[sure.count / 2] * 0.03))
+        let usual = sure[sure.count / 2] * 0.03, far = sure[sure.count * 9 / 10] * 0.015
+        return min(cells.upperBound, max(cells.lowerBound, usual, far))
     }
 
     private static func picks(_ mesh: LiveVolume.Mesh, _ near: [Int], _ eyes: [Eye]) -> [Pick] {
