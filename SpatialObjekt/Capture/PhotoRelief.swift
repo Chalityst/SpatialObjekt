@@ -44,11 +44,7 @@ struct PhotoRelief {
         frames: [ScanFile.Frame], planes: [ScanFile.Plane], points: [SIMD3<Float>],
         maps: [String: DepthMap] = [:]
     ) -> [PhotoRelief] {
-        let flats = planes.compactMap { plane in
-            simd_float4x4(values: plane.transform).map {
-                Flat(toPlane: $0.inverse, half: [plane.width / 2, plane.length / 2])
-            }
-        }
+        let flats = flats(planes)
         var sheets: [Sheet] = []
         var reliefs: [PhotoRelief] = []
         for frame in frames {
@@ -103,6 +99,45 @@ struct PhotoRelief {
             }
         }
         return reliefs
+    }
+
+    struct Builder {
+        private var sheets: [Sheet] = []
+
+        mutating func add(_ map: DepthMap, planes: [ScanFile.Plane]) -> PhotoRelief? {
+            let flats = PhotoRelief.flats(planes)
+            let view = map.view
+            var sheet = Sheet(view: view, depths: [])
+            var positions: [SIMD3<Float>] = []
+            var spots: [SIMD2<Float>] = []
+            var needed: [Bool] = []
+            for row in 0...rows {
+                for column in 0...columns {
+                    let spot = SIMD2(Float(column) / Float(columns), Float(row) / Float(rows))
+                    let ray = view.ray(at: spot * view.size)
+                    spots.append(spot)
+                    var distance = map.sureDepth(at: spot, needed: 13)
+                    let flat = flats.compactMap { $0.depth(from: view.position, along: ray) }.min()
+                    if let flat, distance ?? .infinity > flat * 0.88 { distance = flat }
+                    sheet.depths.append(distance ?? .infinity)
+                    let position = view.position + ray * (distance ?? 0)
+                    positions.append(position)
+                    needed.append(distance != nil && !sheets.contains { $0.shows(position) })
+                }
+            }
+            let kept = PhotoRelief.triangles(depths: sheet.depths, needed: needed)
+            guard !kept.isEmpty else { return nil }
+            sheets.append(sheet)
+            return PhotoRelief(file: "", positions: positions, textureSpots: spots, triangles: kept)
+        }
+    }
+
+    private static func flats(_ planes: [ScanFile.Plane]) -> [Flat] {
+        planes.compactMap { plane in
+            simd_float4x4(values: plane.transform).map {
+                Flat(toPlane: $0.inverse, half: [plane.width / 2, plane.length / 2])
+            }
+        }
     }
 
     private static func depth(

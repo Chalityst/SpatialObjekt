@@ -25,6 +25,7 @@ final class CaptureSession: NSObject, ObservableObject, ARSessionDelegate {
     private static let tooClose: Float = 0.35
 
     let session = ARSession()
+    let mesh = LiveMesh()
 
     @Published var mode = Mode.auto
     @Published private(set) var isRunning = false
@@ -279,6 +280,7 @@ final class CaptureSession: NSObject, ObservableObject, ARSessionDelegate {
                 if let old { remove(old) }
                 file.frames.append(record)
                 photoCount = file.frames.count
+                mesh.add(record, pose: pose, preview: preview, planes: planes.values.map(ScanFile.Plane.init))
                 photos.append(MapPhoto(id: number, pose: pose, preview: preview))
                 coveragePhotos.append(Coverage.Photo(record, pose: pose, id: number, blur: blur))
                 if number % 20 == 1 { save() }
@@ -331,12 +333,15 @@ final class CaptureSession: NSObject, ObservableObject, ARSessionDelegate {
         isUpdatingCoverage = true
         let camera = frame.camera
         let features = frame.rawFeaturePoints?.points ?? []
+        let projection = camera.projectionMatrix(
+            for: .portrait, viewportSize: viewSize, zNear: 0.01, zFar: 100)
         coverageQueue.async { [weak self, coveragePhotos, viewSize] in
             let grid = Self.coverage(camera, features, by: coveragePhotos, viewSize: viewSize)
             DispatchQueue.main.async {
                 guard let self else { return }
                 self.isUpdatingCoverage = false
                 if grid != self.coverage { self.coverage = grid }
+                self.mesh.show(grid, projection: projection)
             }
         }
     }

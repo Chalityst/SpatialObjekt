@@ -376,6 +376,57 @@ final class CaptureTests: XCTestCase {
     }
 
     @MainActor
+    func testGrowsALiveMeshWhileScanning() throws {
+        let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
+        _ = try SampleRoom.photograph(into: folder)
+        let file = try JSONDecoder().decode(
+            ScanFile.self, from: Data(contentsOf: folder.appending(path: "scan.json")))
+        let places = file.planes.compactMap { simd_float4x4(values: $0.transform)?.inverse }
+        var surface = LiveSurface()
+        var errors: [Float] = []
+        var times: [Duration] = []
+        let world = SCNNode()
+        for frame in file.frames {
+            let pose = try XCTUnwrap(simd_float4x4(values: frame.transform))
+            let image = try XCTUnwrap(PlanePainter.shrunk(folder.appending(path: "images/\(frame.file)"), side: 160))
+            surface.remember(try XCTUnwrap(PhotoDepth.picture(image, PhotoDepth.small(frame, pose))))
+            var reliefs: [PhotoRelief] = []
+            times.append(ContinuousClock().measure { reliefs = surface.grow(planes: []) })
+            for relief in reliefs {
+                world.addChildNode(LiveMesh.node(relief, eye: pose.position))
+                for index in Set(relief.triangles) {
+                    let point = SIMD4(relief.positions[Int(index)], 1)
+                    errors.append(places.map { abs(($0 * point).y) }.min()!)
+                }
+            }
+        }
+        errors.sort()
+        XCTAssertGreaterThan(world.childNodes.count, 5)
+        XCTAssertLessThan(errors[errors.count / 2], 0.06)
+        print("LIVE \(world.childNodes.count) pieces, slowest \(times.max()!), median error \(errors[errors.count / 2]) m")
+
+        let scene = SCNScene()
+        scene.background.contents = UIColor.darkGray
+        scene.rootNode.addChildNode(world)
+        let mesh = LiveMesh()
+        mesh.show(CoverageGrid(), projection: simd_float4x4(diagonal: [2.5, 1.2, 1, 1]))
+        let camera = SCNNode()
+        camera.camera = SCNCamera()
+        camera.camera?.fieldOfView = 80
+        camera.camera?.zNear = 0.05
+        camera.simdTransform = simd_float4x4(values: file.frames[file.frames.count / 2].transform)!
+            * simd_float4x4(simd_quatf(angle: .pi / 2, axis: [0, 0, 1]))
+        camera.addChildNode(mesh.tint)
+        scene.rootNode.addChildNode(camera)
+        let renderer = SCNRenderer(device: MTLCreateSystemDefaultDevice())
+        renderer.scene = scene
+        renderer.pointOfView = camera
+        let picture = renderer.snapshot(
+            atTime: 0, with: CGSize(width: 480, height: 1000), antialiasingMode: .multisampling4X)
+        try save("live-mesh", picture)
+    }
+
+    @MainActor
     func testPreviewIsNeverEmpty() throws {
         for (name, findsPoints) in [("world-points-only", true), ("world-photos-only", false)] {
             let folder = FileManager.default.temporaryDirectory.appending(path: UUID().uuidString)
@@ -563,7 +614,9 @@ final class CaptureTests: XCTestCase {
     ) throws {
         let screen = ZStack {
             LinearGradient(colors: [.brown, .gray], startPoint: .top, endPoint: .bottom).ignoresSafeArea()
-            if let grid { CoverageOverlay(grid: grid).ignoresSafeArea() }
+            if let picture = grid.flatMap(LiveMesh.picture) {
+                Image(uiImage: UIImage(cgImage: picture)).resizable().ignoresSafeArea()
+            }
             CaptureControls(
                 mode: .auto, isRunning: isRunning, hint: hint, gps: gps, photoCount: photoCount,
                 lastPreview: preview, map: map, select: { _ in }, shutter: {}, close: {}, finish: {})
@@ -588,6 +641,10 @@ final class CaptureTests: XCTestCase {
             window.drawHierarchy(in: window.bounds, afterScreenUpdates: true)
         }
         window.isHidden = true
+        try save(name, image)
+    }
+
+    private func save(_ name: String, _ image: UIImage) throws {
         let data = try XCTUnwrap(image.pngData())
         let folder = URL(filePath: #filePath).deletingLastPathComponent().appending(path: "../build/screens")
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)

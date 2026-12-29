@@ -33,7 +33,8 @@ Allow camera access. Location access is optional; see [GPS and direction](#gps-a
   about a tenth. Photos get further apart as the 500 limit comes closer. Pan back over an area and it
   replaces blurred photos with sharper ones and adds photos where the area is still blue.
   **Manual** takes one per tap. A scan holds up to 500 photos.
-- Blue areas still need photos. White lines are flat surfaces that will become parts.
+- White triangles show the 3D shape measured so far. Strong blue still needs photos. Pale blue has
+  photos but no shape yet, so step sideways there. Blank walls, sky and far things may stay blue.
 - The mini map shows the tracked points and your photos, and follows the phone.
 - Walk sideways around the place, once looking across and once looking down. 100 to 300 photos suit a
   room. Turning on the spot gives no depth.

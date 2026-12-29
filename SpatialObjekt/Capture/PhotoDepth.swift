@@ -41,7 +41,7 @@ enum PhotoDepth {
     private static let nearest: Float = 0.4
     private static let farthest: Float = 8
 
-    private struct Picture {
+    struct Picture {
         var view: Coverage.Photo
         var height: Int
         var pixels: [Float]
@@ -69,15 +69,9 @@ enum PhotoDepth {
         var jobs: [(file: String, sources: [String])] = []
         for frame in chosen {
             guard let view = byFile[frame.file] else { continue }
-            let sources = views.compactMap { other -> (file: String, rank: Float)? in
-                let distance = simd_distance(other.view.position, view.position)
-                guard other.file != frame.file, distance > 0.06, distance < 0.8,
-                      simd_dot(other.view.forward, view.forward) > 0.85 else { return nil }
-                return (other.file, abs(distance - 0.25))
-            }
-            if !sources.isEmpty {
-                jobs.append((frame.file, sources.sorted { $0.rank < $1.rank }.prefix(4).map(\.file)))
-            }
+            let others = views.filter { $0.file != frame.file }
+            let sources = sources(for: view, from: others.map(\.view))
+            if !sources.isEmpty { jobs.append((frame.file, sources.map { others[$0].file })) }
         }
 
         let files = Array(Set(jobs.flatMap { [$0.file] + $0.sources }))
@@ -103,6 +97,15 @@ enum PhotoDepth {
         return maps
     }
 
+    static func sources(for view: Coverage.Photo, from others: [Coverage.Photo]) -> [Int] {
+        let ranked = others.enumerated().compactMap { index, other -> (index: Int, rank: Float)? in
+            let distance = simd_distance(other.position, view.position)
+            guard distance > 0.06, distance < 0.8, simd_dot(other.forward, view.forward) > 0.85 else { return nil }
+            return (index, abs(distance - 0.25))
+        }
+        return ranked.sorted { $0.rank < $1.rank }.prefix(4).map(\.index)
+    }
+
     static func points(_ maps: [String: DepthMap]) -> [SIMD3<Float>] {
         maps.sorted { $0.key < $1.key }.flatMap { _, map in
             stride(from: 2, to: map.height, by: 4).flatMap { row in
@@ -126,7 +129,7 @@ enum PhotoDepth {
         let pointer: UnsafeMutableBufferPointer<T>
     }
 
-    private static func small(_ frame: ScanFile.Frame, _ pose: simd_float4x4) -> Coverage.Photo {
+    static func small(_ frame: ScanFile.Frame, _ pose: simd_float4x4) -> Coverage.Photo {
         var view = Coverage.Photo(frame, pose: pose)
         let scale = Float(DepthMap.width) / view.size.x
         view.focal *= scale
@@ -136,9 +139,12 @@ enum PhotoDepth {
     }
 
     private static func picture(_ url: URL, _ view: Coverage.Photo) -> Picture? {
+        PlanePainter.shrunk(url, side: DepthMap.width * 2).flatMap { picture($0, view) }
+    }
+
+    static func picture(_ image: CGImage, _ view: Coverage.Photo) -> Picture? {
         let width = DepthMap.width, height = Int(view.size.y)
         var bytes = [UInt8](repeating: 0, count: width * height)
-        guard let image = PlanePainter.shrunk(url, side: width * 2) else { return nil }
         let isDrawn = bytes.withUnsafeMutableBytes { buffer -> Bool in
             guard let context = CGContext(
                 data: buffer.baseAddress, width: width, height: height, bitsPerComponent: 8, bytesPerRow: width,
@@ -182,7 +188,7 @@ enum PhotoDepth {
         1 / farthest + (1 / nearest - 1 / farthest) * step / Float(steps - 1)
     }
 
-    private static func measure(_ picture: Picture, _ sources: [Picture]) -> DepthMap {
+    static func measure(_ picture: Picture, _ sources: [Picture]) -> DepthMap {
         let width = DepthMap.width, height = picture.height, count = width * height
         var costs = [Float](repeating: 0, count: count * steps)
         let rays = (0..<count).map { i in
@@ -276,7 +282,7 @@ enum PhotoDepth {
         return total
     }
 
-    private static func check(_ map: DepthMap, against others: [DepthMap]) -> DepthMap {
+    static func check(_ map: DepthMap, against others: [DepthMap]) -> DepthMap {
         var map = map
         let near = others.filter {
             simd_distance($0.view.position, map.view.position) < 2

@@ -10,15 +10,10 @@ struct CaptureView: View {
     var body: some View {
         ZStack {
             GeometryReader { proxy in
-                CameraView(session: capture.session)
+                CameraView(session: capture.session, mesh: capture.mesh)
                     .onChange(of: proxy.size, initial: true) { capture.viewSize = proxy.size }
             }
             .ignoresSafeArea()
-
-            if capture.photoCount > 0 {
-                CoverageOverlay(grid: capture.coverage)
-                    .ignoresSafeArea()
-            }
 
             CaptureControls(
                 mode: capture.mode, isRunning: capture.isRunning, hint: capture.hint, gps: capture.gps,
@@ -212,8 +207,8 @@ struct CaptureHelp: View {
             List {
                 Label("Walk sideways around the place. Turning on the spot gives no depth.", systemImage: "figure.walk")
                 Label("Go around at least twice: once looking across, once looking down.", systemImage: "arrow.triangle.2.circlepath")
-                Label("Blue means not enough photos yet. Move until it clears.", systemImage: "square.grid.3x3.fill")
-                Label("White lines mark flat surfaces. They become Roblox parts.", systemImage: "square.3.layers.3d")
+                Label("Strong blue needs photos. Pale blue has photos but no 3D shape yet. Step sideways until it clears.", systemImage: "square.grid.3x3.fill")
+                Label("White triangles show the 3D shape measured so far.", systemImage: "square.3.layers.3d")
                 Label("Blank walls, glass, mirrors and moving people don't scan well.", systemImage: "exclamationmark.triangle")
             }
             .navigationTitle("How to scan")
