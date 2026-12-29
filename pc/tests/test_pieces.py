@@ -139,3 +139,19 @@ def test_repacked_texture_keeps_its_colours(limit):
         source = [texture, texture[:, ::-1]][which[i]]
         difference = sample(source, uvs[i].mean(axis=0)) - sample(atlas, new[i].mean(axis=0))
         assert np.abs(difference).max() <= 8
+
+
+def test_keeps_the_longest_part_of_a_scan_that_jumped():
+    def walk(places, seconds):
+        frames = []
+        for i, place in enumerate(places):
+            transform = np.eye(4)
+            transform[0, 3] = place
+            frames.append(scan.Frame(f"{i}.jpg", 4, 3, 4, 4, 2, 1.5, transform, i * seconds))
+        return frames
+
+    jumped = walk([*np.arange(10) * 0.15, *(np.arange(20) * 0.15 + 8)], 0.4)
+    kept = scan.without_jumps(jumped)
+    assert [f.file for f in kept] == [f"{i}.jpg" for i in range(10, 30)]
+    ride = walk(np.arange(30) * 1.8, 0.33)
+    assert len(scan.without_jumps(ride)) == 30

@@ -25,6 +25,7 @@ class Frame:
     cx: float
     cy: float
     transform: np.ndarray
+    time: float = 0.0
 
 
 @dataclass
@@ -54,6 +55,7 @@ class Scan:
     planes: list[Plane] = field(default_factory=list)
     location: Place | None = None
     north: float | None = None
+    dropped: int = 0
 
     @property
     def images(self) -> Path:
@@ -110,6 +112,24 @@ def _matrix(values) -> np.ndarray:
     return matrix.reshape(4, 4, order="F")
 
 
+def without_jumps(frames: list[Frame]) -> list[Frame]:
+    if len(frames) <= 10:
+        return frames
+    ordered = sorted(frames, key=lambda f: f.time)
+    places = np.array([f.transform[:3, 3] for f in ordered])
+    lengths = np.linalg.norm(np.diff(places, axis=0), axis=1)
+    speeds = lengths / np.maximum(np.diff([f.time for f in ordered]), 0.05)
+    starts = [0]
+    for i, (length, speed) in enumerate(zip(lengths, speeds)):
+        around = np.sort(speeds[max(0, i - 5):i + 6])
+        if length > 1.5 and speed > max(2, 4 * around[len(around) // 2]):
+            starts.append(i + 1)
+    if len(starts) == 1:
+        return frames
+    runs = [ordered[a:b] for a, b in zip(starts, starts[1:] + [len(ordered)])]
+    return max(runs, key=len)
+
+
 def _unzip(archive: Path, target: Path) -> Path:
     shutil.rmtree(target, ignore_errors=True)
     target.mkdir(parents=True)
@@ -153,16 +173,18 @@ def _load(path: Path, work: Path) -> Scan:
         if (root / "images" / name).exists():
             frames.append(
                 Frame(name, f["width"], f["height"], f["fx"], f["fy"], f["cx"], f["cy"],
-                      _matrix(f["transform"]))
+                      _matrix(f["transform"]), float(f.get("time", 0)))
             )
+    kept = without_jumps(frames)
+    dropped = len(frames) - len(kept)
     surfaces = root / "surfaces.json"
     measured = json.loads(surfaces.read_text(encoding="utf-8")) if surfaces.exists() else []
     planes = [
         Plane(p["alignment"], p["classification"], _matrix(p["transform"]), p["width"], p["length"])
-        for p in data.get("planes", []) + measured
+        for p in ([] if dropped else data.get("planes", [])) + measured
     ]
     spot = data.get("location")
     location = spot and Place(
         spot["latitude"], spot["longitude"], spot["accuracy"],
         spot["x"], spot["z"], spot.get("altitude"))
-    return Scan(root, data["name"], frames, planes, location, data.get("north"))
+    return Scan(root, data["name"], kept, planes, location, data.get("north"), dropped)

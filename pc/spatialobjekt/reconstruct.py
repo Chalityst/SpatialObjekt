@@ -34,10 +34,10 @@ def reconstruct(colmap: Path, work: Path, quality: str, triangles: int) -> Path:
     folder = work / "mvs"
     shutil.rmtree(folder, ignore_errors=True)
     folder.mkdir(parents=True)
-    colmap = colmap.resolve()
+    colmap = Path("..") / colmap.name
 
     _run("Loading cameras", "InterfaceCOLMAP",
-         ["-i", colmap, "-o", "scene.mvs", "--image-folder", colmap / "images"], folder)
+         ["-i", colmap.as_posix(), "-o", "scene.mvs", "--image-folder", (colmap / "images").as_posix()], folder)
     whole = ["--crop-to-roi", 0]
     halvings, passes = QUALITY[quality]
     _run("Measuring depth in every photo", "DensifyPointCloud",
