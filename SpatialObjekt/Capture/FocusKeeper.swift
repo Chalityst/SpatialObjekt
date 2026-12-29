@@ -14,6 +14,14 @@ struct FocusKeeper {
         isAsked = true
     }
 
+    mutating func askAgain(at time: TimeInterval) {
+        if let focusedAt, time - focusedAt > Self.shortestHold { isAsked = true }
+    }
+
+    func isTakingLong(at time: TimeInterval) -> Bool {
+        focusedAt.map { time - $0 > 1.5 } ?? false
+    }
+
     mutating func shouldFocus(depth: Float, detail: Float, isAdjusting: Bool, at time: TimeInterval) -> Bool {
         guard let focusedAt else { return start(at: time) }
         if isAsked { return start(at: time) }

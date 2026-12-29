@@ -226,6 +226,8 @@ final class WorldScene: ObservableObject {
         if steadyFrames.count < file.frames.count { file.planes = [] }
         let chosen = PhotoDepth.spread(steadyFrames)
         let maps = PhotoDepth.maps(folder: folder, frames: steadyFrames, for: chosen)
+            .mapValues { $0.agreeing(with: points.map(\.position)) }
+            .filter { $0.value.isSure.contains(true) }
         let found = PlaneFinder.find(
             in: PointCloud.off(file.planes, points).map(\.position) + PhotoDepth.points(maps),
             eyes: file.frames.compactMap { simd_float4x4(values: $0.transform)?.position })

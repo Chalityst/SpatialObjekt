@@ -509,6 +509,19 @@ final class CaptureTests: XCTestCase {
         XCTAssertFalse(PhotoDepth.check(far(40), against: [far(40)]).isSure.contains(true), "sky")
     }
 
+    func testDepthMustAgreeWithTrackedPoints() {
+        let frame = ScanFile.Frame(
+            file: "", width: 640, height: 480, fx: 480, fy: 480, cx: 320, cy: 240, time: 0, transform: [])
+        let count = DepthMap.width * 120
+        let map = DepthMap(
+            view: PhotoDepth.small(frame, pose()), height: 120,
+            depths: [Float](repeating: 1.2, count: count), isSure: [Bool](repeating: true, count: count))
+        func points(_ depth: Float) -> [SIMD3<Float>] { (0..<10).map { [Float($0) * 0.03 - 0.15, 0, -depth] } }
+        XCTAssertTrue(map.agreeing(with: points(1.15)).isSure.contains(true))
+        XCTAssertFalse(map.agreeing(with: points(0.6)).isSure.contains(true), "drawn far behind the real points")
+        XCTAssertTrue(map.agreeing(with: Array(points(0.6).prefix(3))).isSure.contains(true), "too few to tell")
+    }
+
     func testLiveMeshCorrectsItself() throws {
         func wall(at depth: Float) -> DepthMap {
             let frame = ScanFile.Frame(
@@ -585,8 +598,12 @@ final class CaptureTests: XCTestCase {
         XCTAssertFalse(focuses(0.6, 1, 22))
         XCTAssertFalse(focuses(0.6, 0.1, 25))
         XCTAssertTrue(focuses(0.6, 0.1, 26), "went soft")
+        focus.askAgain(at: 26.1)
+        XCTAssertFalse(focuses(0.6, 0.1, 26.1), "no endless searching")
         focus.ask()
         XCTAssertTrue(focuses(0.6, 0.1, 26.2), "tapped")
+        XCTAssertFalse(focus.isTakingLong(at: 27))
+        XCTAssertTrue(focus.isTakingLong(at: 28))
     }
 
     func testNoticesTurningOnTheSpot() {

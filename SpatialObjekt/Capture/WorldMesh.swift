@@ -10,7 +10,7 @@ struct WorldMesh {
         var gain: Float = 1
     }
 
-    private static let cell: Float = 0.08
+    private static let cells: ClosedRange<Float> = 0.02...0.08
     private static let smallestPiece = 250
 
     private struct Eye {
@@ -26,6 +26,7 @@ struct WorldMesh {
     }
 
     static func make(maps: [String: DepthMap], frames: [ScanFile.Frame], planes: [ScanFile.Plane]) -> [Part] {
+        let cell = cell(for: maps.values)
         var volume = LiveVolume(cell: cell, farthest: PhotoDepth.trusted, seenEnough: 1, trustsNear: true)
         var eyes: [Eye] = []
         for frame in frames {
@@ -43,9 +44,7 @@ struct WorldMesh {
             let near = eyes.indices.filter {
                 simd_distance(eyes[$0].view.position, first) < PhotoDepth.trusted + size * 2
             }
-            return stride(from: 0, to: mesh.triangles.count, by: 3).map { at in
-                best(corners(mesh, at), near, eyes)
-            }
+            return picks(mesh, near, eyes)
         }
 
         let gains = gains(chosen.flatMap { $0 ?? [] }, count: eyes.count)
@@ -110,39 +109,60 @@ struct WorldMesh {
         (0..<3).map { mesh.positions[Int(mesh.triangles[at + $0])] }
     }
 
-    private static func best(_ corners: [SIMD3<Float>], _ near: [Int], _ eyes: [Eye]) -> Pick {
+    private static func cell(for maps: some Collection<DepthMap>) -> Float {
+        var sure: [Float] = []
+        for map in maps {
+            for i in stride(from: 0, to: map.depths.count, by: 37) where map.isSure[i] { sure.append(map.depths[i]) }
+        }
+        guard !sure.isEmpty else { return cells.upperBound }
+        sure.sort()
+        return min(cells.upperBound, max(cells.lowerBound, sure[sure.count / 2] * 0.03))
+    }
+
+    private static func picks(_ mesh: LiveVolume.Mesh, _ near: [Int], _ eyes: [Eye]) -> [Pick] {
+        let spots = stride(from: 0, to: mesh.triangles.count, by: 3).map { corners(mesh, $0) }
+        var totals: [Int: Float] = [:]
+        let scored = spots.map { corners -> [Int: Float] in
+            let own = scores(corners, near, eyes)
+            for (eye, score) in own { totals[eye, default: 0] += score }
+            return own
+        }
+        let order = totals.sorted { $0.value != $1.value ? $0.value > $1.value : $0.key < $1.key }.map(\.key)
+        return zip(spots, scored).map { corners, scores in
+            guard let most = scores.values.max() else { return Pick() }
+            let good: [Int] = Array(order.lazy.filter { (scores[$0] ?? 0) > most * 0.4 }.prefix(2))
+            var pick = Pick(eye: good.first)
+            let sum: SIMD3<Float> = corners[0] + corners[1] + corners[2]
+            let middle = sum / 3
+            if good.count == 2,
+               let own = eyes[good[0]].map.brightness(at: middle),
+               let theirs = eyes[good[1]].map.brightness(at: middle),
+               min(own, theirs) > 8, max(own, theirs) < 245 {
+                pick.other = good[1]
+                pick.difference = log(own / theirs)
+            }
+            return pick
+        }
+    }
+
+    private static func scores(_ corners: [SIMD3<Float>], _ near: [Int], _ eyes: [Eye]) -> [Int: Float] {
         let sum: SIMD3<Float> = corners[0] + corners[1] + corners[2]
         let middle = sum / 3
         let cross = simd_cross(corners[1] - corners[0], corners[2] - corners[0])
         let length = simd_length(cross)
-        guard length > 1e-9 else { return Pick() }
+        guard length > 1e-9 else { return [:] }
         let normal = cross / length
-        var pick = Pick()
-        var most: Float = 0
-        var second: Float = 0
+        var scores: [Int: Float] = [:]
         for index in near {
             let view = eyes[index].view
+            guard corners.allSatisfy(view.sees), !eyes[index].map.hides(middle) else { continue }
             let offset = view.position - middle
             let distance = max(simd_length(offset), 0.3)
             let facing = abs(simd_dot(offset, normal)) / distance
-            var score = (facing + 0.1) / distance
-            guard score > second, corners.allSatisfy(view.sees), !eyes[index].map.hides(middle) else { continue }
-            if eyes[index].map.mayHide(middle) { score *= 0.1 }
-            if score > most {
-                (pick.other, second) = (pick.eye, most)
-                (pick.eye, most) = (index, score)
-            } else if score > second {
-                (pick.other, second) = (index, score)
-            }
+            let score = (facing + 0.1) / distance
+            scores[index] = eyes[index].map.mayHide(middle) ? score * 0.1 : score
         }
-        if let eye = pick.eye, let other = pick.other,
-           let own = eyes[eye].map.brightness(at: middle), let theirs = eyes[other].map.brightness(at: middle),
-           own > 8, theirs > 8, own < 245, theirs < 245 {
-            pick.difference = log(own / theirs)
-        } else {
-            pick.other = nil
-        }
-        return pick
+        return scores
     }
 
     private static func steady(_ meshes: [LiveVolume.Mesh]) -> [LiveVolume.Mesh] {

@@ -96,7 +96,9 @@ final class CaptureSession: NSObject, ObservableObject, ARSessionDelegate {
 
     func shutter() {
         switch mode {
-        case .auto: isRunning.toggle()
+        case .auto:
+            isRunning.toggle()
+            if isRunning { refocus() }
         case .manual: manualRequested = true
         }
     }
@@ -221,14 +223,11 @@ final class CaptureSession: NSObject, ObservableObject, ARSessionDelegate {
     private func holdFocus(depth: Float, detail: Float, at time: TimeInterval) {
         guard let camera = ARWorldTrackingConfiguration.configurableCaptureDeviceForPrimaryCamera,
               camera.isFocusModeSupported(.autoFocus) else { return }
-        isFocusing = camera.isAdjustingFocus
-        if camera.focusMode == .continuousAutoFocus { focus.ask() }
+        isFocusing = camera.isAdjustingFocus && !focus.isTakingLong(at: time)
+        if camera.focusMode == .continuousAutoFocus { focus.askAgain(at: time) }
         guard focus.shouldFocus(depth: depth, detail: detail, isAdjusting: isFocusing, at: time),
               (try? camera.lockForConfiguration()) != nil else { return }
         defer { camera.unlockForConfiguration() }
-        if camera.isAutoFocusRangeRestrictionSupported {
-            camera.autoFocusRangeRestriction = depth > 1 ? .far : .none
-        }
         if camera.isFocusPointOfInterestSupported { camera.focusPointOfInterest = CGPoint(x: 0.5, y: 0.5) }
         camera.focusMode = .autoFocus
         isFocusing = true

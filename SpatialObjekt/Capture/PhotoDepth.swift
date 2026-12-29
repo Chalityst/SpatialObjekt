@@ -16,10 +16,33 @@ struct DepthMap {
     }
 
     func mayHide(_ point: SIMD3<Float>) -> Bool {
-        guard let pixel = view.project(point), pixel.x >= 0, pixel.y >= 0,
-              pixel.x < Float(Self.width), pixel.y < Float(height) else { return false }
-        let depth = depths[Int(pixel.y) * Self.width + Int(pixel.x)]
-        return depth < simd_dot(point - view.position, view.forward) * 0.85
+        guard let pixel = view.project(point) else { return false }
+        let column = Int(pixel.x), row = Int(pixel.y)
+        guard column > 0, row > 0, column < Self.width - 1, row < height - 1 else { return false }
+        let limit = simd_dot(point - view.position, view.forward) * 0.85
+        var nearer = 0
+        for y in (row - 1)...(row + 1) {
+            for x in (column - 1)...(column + 1) where depths[y * Self.width + x] < limit { nearer += 1 }
+        }
+        return nearer >= 7
+    }
+
+    func agreeing(with points: [SIMD3<Float>]) -> DepthMap {
+        var shares: [Float] = []
+        for point in points {
+            guard let pixel = view.project(point), pixel.x >= 0, pixel.y >= 0,
+                  pixel.x < Float(Self.width), pixel.y < Float(height) else { continue }
+            let own = simd_dot(point - view.position, view.forward)
+            let i = Int(pixel.y) * Self.width + Int(pixel.x)
+            guard own < PhotoDepth.trusted, isSure[i] else { continue }
+            shares.append(depths[i] / own)
+        }
+        guard shares.count >= 8 else { return self }
+        let middle = shares.sorted()[shares.count / 2]
+        guard middle > 1.2 || middle < 0.7 else { return self }
+        var map = self
+        map.isSure = [Bool](repeating: false, count: isSure.count)
+        return map
     }
 
     func brightness(at point: SIMD3<Float>) -> Float? {
