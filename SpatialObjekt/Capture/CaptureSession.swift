@@ -53,6 +53,8 @@ final class CaptureSession: NSObject, ObservableObject, ARSessionDelegate {
     private var lastRefresh: TimeInterval = 0
     private var manualRequested = false
     private var exposureTimescale: CMTimeScale?
+    private var focus = FocusKeeper()
+    private var isFocusing = false
     private var nextNumber = 1
     private var replacedFiles: [String] = []
     private var planes: [UUID: ARPlaneAnchor] = [:]
@@ -158,7 +160,8 @@ final class CaptureSession: NSObject, ObservableObject, ARSessionDelegate {
             exposure: camera.exposureDuration, focalLength: camera.intrinsics[0][0]
         )
         let tracking = Self.hint(for: camera.trackingState)
-        let isSharp = gate.isSharp(PhotoWriter.detail(of: frame.capturedImage), at: frame.timestamp)
+        let detail = PhotoWriter.detail(of: frame.capturedImage)
+        let isSharp = gate.isSharp(detail, at: frame.timestamp) && !isFocusing
         let isFull = photoCount + writer.pending >= Self.maximumPhotos
 
         if tracking == nil, !writer.isBusy, decision != .tooFast, isSharp {
@@ -186,6 +189,7 @@ final class CaptureSession: NSObject, ObservableObject, ARSessionDelegate {
         if gps != newGPS { gps = newGPS }
         let depth = Self.depth(of: frame)
         gate.depth = min(4, max(0.5, depth))
+        holdFocus(depth: depth, detail: detail, at: frame.timestamp)
         updateCoverage(frame)
         if tracking == nil, isRunning || photoCount > 0 { addPoints(frame) }
         let newHint = if let tracking {
@@ -208,6 +212,26 @@ final class CaptureSession: NSObject, ObservableObject, ARSessionDelegate {
             String?.none
         }
         if hint != newHint { hint = newHint }
+    }
+
+    func refocus() {
+        focus.ask()
+    }
+
+    private func holdFocus(depth: Float, detail: Float, at time: TimeInterval) {
+        guard let camera = ARWorldTrackingConfiguration.configurableCaptureDeviceForPrimaryCamera,
+              camera.isFocusModeSupported(.autoFocus) else { return }
+        isFocusing = camera.isAdjustingFocus
+        if camera.focusMode == .continuousAutoFocus { focus.ask() }
+        guard focus.shouldFocus(depth: depth, detail: detail, isAdjusting: isFocusing, at: time),
+              (try? camera.lockForConfiguration()) != nil else { return }
+        defer { camera.unlockForConfiguration() }
+        if camera.isAutoFocusRangeRestrictionSupported {
+            camera.autoFocusRangeRestriction = depth > 1 ? .far : .none
+        }
+        if camera.isFocusPointOfInterestSupported { camera.focusPointOfInterest = CGPoint(x: 0.5, y: 0.5) }
+        camera.focusMode = .autoFocus
+        isFocusing = true
     }
 
     private func shortenExposure() {

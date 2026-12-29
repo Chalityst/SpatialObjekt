@@ -33,6 +33,7 @@ Allow camera access. Location access is optional; see [GPS and direction](#gps-a
   about a tenth. Photos get further apart as the 500 limit comes closer. Pan back over an area and it
   replaces blurred photos with sharper ones and adds photos where the area is still blue.
   Shaky moments are skipped, so only sharp photos are kept.
+  The camera focuses once and holds it; tap the picture to focus again.
   **Manual** takes one per tap. A scan holds up to 500 photos.
 - White triangles show the 3D shape measured so far. Strong blue still needs photos. Pale blue has
   photos but no shape yet, so step sideways there. Blank walls, sky and far things may stay blue.

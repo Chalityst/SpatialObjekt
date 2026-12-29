@@ -573,6 +573,22 @@ final class CaptureTests: XCTestCase {
         XCTAssertEqual(PhotoDepth.withoutJumps(ride).count, 30, "fast is not a jump")
     }
 
+    func testFocusesOnceAndHolds() {
+        var focus = FocusKeeper()
+        func focuses(_ depth: Float, _ detail: Float, _ time: Double) -> Bool {
+            focus.shouldFocus(depth: depth, detail: detail, isAdjusting: false, at: time)
+        }
+        XCTAssertTrue(focuses(3, 1, 0), "focus at the start")
+        for step in 1..<100 { XCTAssertFalse(focuses(step % 2 == 0 ? 3 : 6, 0.8, Double(step) * 0.15), "hold") }
+        XCTAssertFalse(focuses(0.6, 1, 20), "a moment is not enough")
+        XCTAssertTrue(focuses(0.6, 1, 21), "much closer")
+        XCTAssertFalse(focuses(0.6, 1, 22))
+        XCTAssertFalse(focuses(0.6, 0.1, 25))
+        XCTAssertTrue(focuses(0.6, 0.1, 26), "went soft")
+        focus.ask()
+        XCTAssertTrue(focuses(0.6, 0.1, 26.2), "tapped")
+    }
+
     func testNoticesTurningOnTheSpot() {
         var turning: [Coverage.Photo] = []
         var walking: [Coverage.Photo] = []

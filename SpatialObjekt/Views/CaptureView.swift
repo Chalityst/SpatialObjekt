@@ -12,6 +12,7 @@ struct CaptureView: View {
             Color.black.ignoresSafeArea()
             GeometryReader { proxy in
                 CameraView(session: capture.session, mesh: capture.mesh)
+                    .onTapGesture { capture.refocus() }
                     .onChange(of: proxy.size, initial: true) { capture.viewSize = proxy.size }
             }
             .aspectRatio(capture.pictureShape, contentMode: .fit)
@@ -212,6 +213,7 @@ struct CaptureHelp: View {
                 Label("Go around at least twice: once looking across, once looking down.", systemImage: "arrow.triangle.2.circlepath")
                 Label("Strong blue needs photos. Pale blue has photos but no 3D shape yet. Step sideways until it clears.", systemImage: "square.grid.3x3.fill")
                 Label("White triangles show the 3D shape measured so far.", systemImage: "square.3.layers.3d")
+                Label("If the picture looks soft, tap it to focus again.", systemImage: "camera.metering.center.weighted")
                 Label("Blank walls, glass, mirrors and moving people don't scan well.", systemImage: "exclamationmark.triangle")
             }
             .navigationTitle("How to scan")
