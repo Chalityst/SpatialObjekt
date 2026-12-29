@@ -70,7 +70,8 @@ struct WorldMesh {
     }
 
     private static func best(_ corners: [SIMD3<Float>], _ near: [Int], _ eyes: [Eye]) -> Int? {
-        let middle = (corners[0] + corners[1] + corners[2]) / 3
+        let sum: SIMD3<Float> = corners[0] + corners[1] + corners[2]
+        let middle = sum / 3
         let cross = simd_cross(corners[1] - corners[0], corners[2] - corners[0])
         let length = simd_length(cross)
         guard length > 1e-9 else { return nil }

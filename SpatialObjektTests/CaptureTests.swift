@@ -470,9 +470,18 @@ final class CaptureTests: XCTestCase {
 
     func testDetailDropsWhenThePictureIsSmeared() {
         let width = 480, height = 360
-        let sharp = (0..<(width * height)).map { UInt8(($0 % width / 5 + $0 / width / 5) % 2 * 160 + 40) }
-        let smeared = sharp.indices.map { i -> UInt8 in
-            UInt8((0..<6).reduce(0) { $0 + Int(sharp[min(i + $1, sharp.count - 1)]) } / 6)
+        var sharp: [UInt8] = []
+        for y in 0..<height {
+            for x in 0..<width {
+                let square = x / 5 + y / 5
+                sharp.append(square % 2 == 0 ? 40 : 200)
+            }
+        }
+        var smeared = sharp
+        for i in 0..<(sharp.count - 6) {
+            var sum = 0
+            for step in 0..<6 { sum += Int(sharp[i + step]) }
+            smeared[i] = UInt8(sum / 6)
         }
         let clear = PhotoWriter.detail(sharp, width: width, height: height, row: width)
         let blurred = PhotoWriter.detail(smeared, width: width, height: height, row: width)
@@ -548,8 +557,13 @@ final class CaptureTests: XCTestCase {
     }
 
     func testNoticesTurningOnTheSpot() {
-        let turning = (0..<12).map { Coverage.Photo(reliefFrame(), pose: pose(turn: Float($0) * 0.1)) }
-        let walking = (0..<12).map { Coverage.Photo(reliefFrame(), pose: pose(x: Float($0) * 0.1, turn: Float($0) * 0.1)) }
+        var turning: [Coverage.Photo] = []
+        var walking: [Coverage.Photo] = []
+        for i in 0..<12 {
+            let share = Float(i) * 0.1
+            turning.append(Coverage.Photo(reliefFrame(), pose: pose(turn: share)))
+            walking.append(Coverage.Photo(reliefFrame(), pose: pose(x: share, turn: share)))
+        }
         XCTAssertTrue(CaptureGate.isOnlyTurning(turning))
         XCTAssertFalse(CaptureGate.isOnlyTurning(walking))
     }
