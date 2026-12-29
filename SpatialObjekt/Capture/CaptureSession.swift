@@ -21,6 +21,8 @@ final class CaptureSession: NSObject, ObservableObject, ARSessionDelegate {
     }
 
     static let maximumPhotos = 500
+    static let photosForMesh = 12
+    private static let tooClose: Float = 0.35
 
     let session = ARSession()
 
@@ -178,7 +180,8 @@ final class CaptureSession: NSObject, ObservableObject, ARSessionDelegate {
         if tracking == nil { compass.compare(with: camera.transform.forward) }
         let newGPS = places.place.map { "GPS ±\(Int($0.accuracy.rounded(.up))) m" }
         if gps != newGPS { gps = newGPS }
-        gate.depth = Self.depth(of: frame)
+        let depth = Self.depth(of: frame)
+        gate.depth = min(4, max(0.5, depth))
         updateCoverage(frame)
         if tracking == nil, isRunning || photoCount > 0 { addPoints(frame) }
         let newHint = if let tracking {
@@ -187,6 +190,8 @@ final class CaptureSession: NSObject, ObservableObject, ARSessionDelegate {
             "Photo limit reached"
         } else if decision == .tooFast && (isRunning || manualRequested) {
             "Move slower"
+        } else if depth < Self.tooClose {
+            "Too close. Step back a little"
         } else if photoCount == 0 {
             mode == .auto ? "Tap the button, then walk slowly" : "Tap to take a photo"
         } else if mode == .auto && !isRunning && !isFull {
@@ -318,7 +323,7 @@ final class CaptureSession: NSObject, ObservableObject, ARSessionDelegate {
         let depths = (frame.rawFeaturePoints?.points ?? []).map { simd_dot($0 - eye, forward) }
             .filter { $0 > 0.1 }.sorted()
         guard depths.count >= 10 else { return CaptureGate.usualDepth }
-        return min(4, max(0.5, depths[depths.count / 2]))
+        return depths[depths.count / 2]
     }
 
     private func updateCoverage(_ frame: ARFrame) {

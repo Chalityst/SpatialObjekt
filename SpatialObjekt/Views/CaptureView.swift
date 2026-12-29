@@ -5,6 +5,7 @@ struct CaptureView: View {
     @Environment(\.dismiss) private var dismiss
     @State private var confirmsDiscard = false
     @State private var isSaving = false
+    @State private var confirmsShortScan = false
 
     var body: some View {
         ZStack {
@@ -26,7 +27,7 @@ struct CaptureView: View {
                 select: capture.select,
                 shutter: capture.shutter,
                 close: { capture.photoCount == 0 ? discard() : (confirmsDiscard = true) },
-                finish: finish
+                finish: { capture.photoCount < CaptureSession.photosForMesh ? (confirmsShortScan = true) : finish() }
             )
             .disabled(isSaving)
 
@@ -42,6 +43,14 @@ struct CaptureView: View {
             Button("Delete \(capture.photoCount) photos", role: .destructive, action: discard)
             Button("Save and close", action: finish)
             Button("Keep scanning", role: .cancel) {}
+        }
+        .confirmationDialog(
+            "Only \(capture.photoCount) photos", isPresented: $confirmsShortScan, titleVisibility: .visible
+        ) {
+            Button("Finish anyway", action: finish)
+            Button("Keep scanning", role: .cancel) {}
+        } message: {
+            Text("A 3D mesh needs at least \(CaptureSession.photosForMesh) photos. A room needs 100 or more.")
         }
         .alert("Something went wrong", isPresented: .isPresent($capture.error)) {
             Button("OK") {
