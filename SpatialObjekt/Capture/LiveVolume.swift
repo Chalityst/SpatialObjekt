@@ -5,8 +5,9 @@ struct LiveVolume {
     static let side = 16
     private static let reach: Float = 0.12
     private static let farthest: Float = 5
-    private static let mostWeight: Float = 6
-    private static let seenEnough: Float = 2
+    private static let mostWeight: UInt8 = 6
+    private static let whole = Float(Int16.max)
+    private static let seenEnough: UInt8 = 2
     private static let padded = side + 2
 
     struct Mesh {
@@ -15,8 +16,8 @@ struct LiveVolume {
     }
 
     private struct Block {
-        var distances = [Float](repeating: 1, count: side * side * side)
-        var weights = [Float](repeating: 0, count: side * side * side)
+        var distances = [Int16](repeating: Int16.max, count: side * side * side)
+        var weights = [UInt8](repeating: 0, count: side * side * side)
     }
 
     private var blocks: [SIMD3<Int32>: Block] = [:]
@@ -130,9 +131,10 @@ struct LiveVolume {
                     guard surface > 0, surface - depth > -reach else { continue }
                     let i = (z * side + y) * side + x
                     let distance = min((surface - depth) / reach, 1)
-                    let weight = block.weights[i]
-                    block.distances[i] = (block.distances[i] * weight + distance) / (weight + 1)
-                    block.weights[i] = min(weight + 1, mostWeight)
+                    let weight = Float(block.weights[i])
+                    let mean = (Float(block.distances[i]) * weight + distance * whole) / (weight + 1)
+                    block.distances[i] = Int16(mean.rounded())
+                    block.weights[i] = min(block.weights[i] + 1, mostWeight)
                 }
             }
         }
@@ -155,7 +157,7 @@ struct LiveVolume {
                             for x in xs.to {
                                 let from = row + x - xs.to.lowerBound + xs.from
                                 if block.weights[from] >= Self.seenEnough {
-                                    values[(z * padded + y) * padded + x] = block.distances[from]
+                                    values[(z * padded + y) * padded + x] = Float(block.distances[from])
                                 }
                             }
                         }
