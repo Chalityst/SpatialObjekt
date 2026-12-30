@@ -155,6 +155,8 @@ def test_keeps_the_longest_part_of_a_scan_that_jumped():
     assert [f.file for f in kept] == [f"{i}.jpg" for i in range(10, 30)]
     ride = walk(np.arange(30) * 1.8, 0.33)
     assert len(scan.without_jumps(ride)) == 30
+    lost = walk([*np.arange(20) * 0.15, 40, 90, 20, 160, 60, 200], 0.4)
+    assert [f.file for f in scan.without_jumps(lost)] == [f"{i}.jpg" for i in range(20)]
 
 
 def test_keeps_the_surfaces_near_the_kept_photos(tmp_path):
