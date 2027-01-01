@@ -9,6 +9,7 @@ import numpy as np
 FORMAT_VERSION = 1
 METRES_PER_DEGREE = 111_320
 FARTHEST = 2000
+FASTEST = 20
 
 
 class ScanError(Exception):
@@ -122,7 +123,7 @@ def without_jumps(frames: list[Frame]) -> list[Frame]:
     starts = [0]
     for i, (length, speed) in enumerate(zip(lengths, speeds)):
         around = np.sort(speeds[max(0, i - 5):i + 6])
-        if length > 1.5 and speed > max(2, 4 * around[len(around) // 2]):
+        if length > 1.5 and speed > min(FASTEST, max(2, 4 * around[len(around) // 2])):
             starts.append(i + 1)
     if len(starts) == 1:
         return frames

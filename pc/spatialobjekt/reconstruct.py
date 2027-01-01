@@ -3,6 +3,7 @@ import subprocess
 import time
 from pathlib import Path
 
+from . import OWN_SETTINGS
 from .scan import ScanError
 
 QUALITY = {"draft": (2, 0), "normal": (1, 1), "high": (0, 2)}
@@ -23,7 +24,7 @@ def _run(step: str, tool: str, arguments: list, work: Path):
     start = time.monotonic()
     with log.open("w", encoding="utf-8") as output:
         result = subprocess.run([shutil.which(tool), "-w", ".", *map(str, arguments)], cwd=work,
-                                stdout=output, stderr=subprocess.STDOUT)
+                                stdout=output, stderr=subprocess.STDOUT, env=OWN_SETTINGS)
     if result.returncode != 0:
         print()
         raise ScanError(f"{tool} failed while {step.lower()}. Its log is in {log}.")

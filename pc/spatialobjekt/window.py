@@ -12,6 +12,8 @@ from tkinter import filedialog, messagebox, ttk
 
 from tkinterdnd2 import DND_FILES, TkinterDnD
 
+from . import OWN_SETTINGS
+
 QUALITIES = {
     "Draft (fastest)": "draft",
     "Normal": "normal",
@@ -39,7 +41,7 @@ def start(arguments: list[str]) -> subprocess.Popen:
     options = {"creationflags": subprocess.CREATE_NO_WINDOW} if IS_WINDOWS else {"start_new_session": True}
     return subprocess.Popen(
         arguments, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, stdin=subprocess.DEVNULL,
-        cwd=Path(__file__).parents[1], env=os.environ | {"PYTHONUTF8": "1"}, **options)
+        cwd=Path(__file__).parents[1], env=OWN_SETTINGS | {"PYTHONUTF8": "1"}, **options)
 
 
 def stop(process: subprocess.Popen):
