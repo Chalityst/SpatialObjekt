@@ -96,6 +96,8 @@ def refine(scan: Scan, work: Path) -> Path:
         adjustment.refine_principal_point = False
         adjustment.print_summary = False
         pycolmap.bundle_adjustment(model, adjustment)
+        model.update_point_3d_errors()
+        pycolmap.ObservationManager(model).filter_all_points3D(max_error, 1.0)
 
     ransac = pycolmap.RANSACOptions()
     ransac.max_error = max(0.10, 0.01 * np.linalg.norm(np.ptp(transforms[:, :3, 3], axis=0)))
@@ -109,6 +111,7 @@ def refine(scan: Scan, work: Path) -> Path:
             "tracking was lost during the scan. Scan again and move more slowly."
         )
     model.transform(fit)
+    model.update_point_3d_errors()
     model.write_binary(out / "sparse")
     model.write_text(out / "sparse")
     if (out / "images").exists():
